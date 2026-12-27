@@ -1,0 +1,172 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI FFI bridge (`simonw_tools_bridge`) exporting proved scalar (`simonw_tools_base`)
+//! and AVX2 `f64x4` SIMD (`simonw_tools_opt`) kernels for `simonw/tools` STFT/FFT.
+
+use simonw_tools_base::{
+    c2r_pack_conj_batch_base, r2c_unpack_batch_base, stockham_radix4_stage_base,
+};
+use simonw_tools_opt::{
+    c2r_pack_conj_batch_opt, r2c_unpack_batch_opt, stockham_radix4_m1_stage_opt,
+    stockham_radix4_stage_opt,
+};
+
+#[unsafe(no_mangle)]
+pub extern "C" fn simonw_r2c_unpack_base(
+    zr: &[f64],
+    zi: &[f64],
+    twr: &[f64],
+    twi: &[f64],
+    out_r: &mut [f64],
+    out_i: &mut [f64],
+    h: usize,
+)
+    requires {
+        (1 ≤ h)
+        × (length zr.now ≡ h) × (length zi.now ≡ h)
+        × (length twr.now ≡ h) × (length twi.now ≡ h)
+        × (length out_r.old ≡ h + 1) × (length out_i.old ≡ h + 1)
+    }
+    ensures { (length out_r.new ≡ h + 1) × (length out_i.new ≡ h + 1) }
+{
+    r2c_unpack_batch_base(zr, zi, twr, twi, out_r, out_i, h);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn simonw_r2c_unpack_opt(
+    zr: &[f64],
+    zi: &[f64],
+    twr: &[f64],
+    twi: &[f64],
+    out_r: &mut [f64],
+    out_i: &mut [f64],
+    h: usize,
+)
+    requires {
+        (1 ≤ h)
+        × (length zr.now ≡ h) × (length zi.now ≡ h)
+        × (length twr.now ≡ h) × (length twi.now ≡ h)
+        × (length out_r.old ≡ h + 1) × (length out_i.old ≡ h + 1)
+    }
+    ensures { (length out_r.new ≡ h + 1) × (length out_i.new ≡ h + 1) }
+{
+    r2c_unpack_batch_opt(zr, zi, twr, twi, out_r, out_i, h);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn simonw_c2r_pack_conj_base(
+    in_r: &[f64],
+    in_i: &[f64],
+    twr: &[f64],
+    twi: &[f64],
+    zr: &mut [f64],
+    zi: &mut [f64],
+    h: usize,
+)
+    requires {
+        (1 ≤ h)
+        × (length in_r.now ≡ h + 1) × (length in_i.now ≡ h + 1)
+        × (length twr.now ≡ h) × (length twi.now ≡ h)
+        × (length zr.old ≡ h) × (length zi.old ≡ h)
+    }
+    ensures { (length zr.new ≡ h) × (length zi.new ≡ h) }
+{
+    c2r_pack_conj_batch_base(in_r, in_i, twr, twi, zr, zi, h);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn simonw_c2r_pack_conj_opt(
+    in_r: &[f64],
+    in_i: &[f64],
+    twr: &[f64],
+    twi: &[f64],
+    zr: &mut [f64],
+    zi: &mut [f64],
+    h: usize,
+)
+    requires {
+        (1 ≤ h)
+        × (length in_r.now ≡ h + 1) × (length in_i.now ≡ h + 1)
+        × (length twr.now ≡ h) × (length twi.now ≡ h)
+        × (length zr.old ≡ h) × (length zi.old ≡ h)
+    }
+    ensures { (length zr.new ≡ h) × (length zi.new ≡ h) }
+{
+    c2r_pack_conj_batch_opt(in_r, in_i, twr, twi, zr, zi, h);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn simonw_stockham_r4_stage_base(
+    src_r: &[f64],
+    src_i: &[f64],
+    dst_r: &mut [f64],
+    dst_i: &mut [f64],
+    tw1r: &[f64],
+    tw1i: &[f64],
+    tw2r: &[f64],
+    tw2i: &[f64],
+    tw3r: &[f64],
+    tw3i: &[f64],
+    q: usize,
+    m: usize,
+)
+    requires {
+        (1 ≤ q) × (1 ≤ m)
+        × (length src_r.now ≡ q * (4 * m)) × (length src_i.now ≡ q * (4 * m))
+        × (length dst_r.old ≡ q * (4 * m)) × (length dst_i.old ≡ q * (4 * m))
+        × (length tw1r.now ≡ m) × (length tw1i.now ≡ m)
+        × (length tw2r.now ≡ m) × (length tw2i.now ≡ m)
+        × (length tw3r.now ≡ m) × (length tw3i.now ≡ m)
+    }
+    ensures { (length dst_r.new ≡ q * (4 * m)) × (length dst_i.new ≡ q * (4 * m)) }
+{
+    stockham_radix4_stage_base(src_r, src_i, dst_r, dst_i, tw1r, tw1i, tw2r, tw2i, tw3r, tw3i, q, m);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn simonw_stockham_r4_stage_opt(
+    src_r: &[f64],
+    src_i: &[f64],
+    dst_r: &mut [f64],
+    dst_i: &mut [f64],
+    tw1r: &[f64],
+    tw1i: &[f64],
+    tw2r: &[f64],
+    tw2i: &[f64],
+    tw3r: &[f64],
+    tw3i: &[f64],
+    q: usize,
+    m: usize,
+)
+    requires {
+        (1 ≤ q) × (1 ≤ m)
+        × (length src_r.now ≡ q * (4 * m)) × (length src_i.now ≡ q * (4 * m))
+        × (length dst_r.old ≡ q * (4 * m)) × (length dst_i.old ≡ q * (4 * m))
+        × (length tw1r.now ≡ m) × (length tw1i.now ≡ m)
+        × (length tw2r.now ≡ m) × (length tw2i.now ≡ m)
+        × (length tw3r.now ≡ m) × (length tw3i.now ≡ m)
+    }
+    ensures { (length dst_r.new ≡ q * (4 * m)) × (length dst_i.new ≡ q * (4 * m)) }
+{
+    stockham_radix4_stage_opt(src_r, src_i, dst_r, dst_i, tw1r, tw1i, tw2r, tw2i, tw3r, tw3i, q, m);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn simonw_stockham_r4_m1_stage_opt(
+    src_r: &[f64],
+    src_i: &[f64],
+    dst_r: &mut [f64],
+    dst_i: &mut [f64],
+    q: usize,
+)
+    requires {
+        (1 ≤ q)
+        × (length src_r.now ≡ q * 4) × (length src_i.now ≡ q * 4)
+        × (length dst_r.old ≡ q * 4) × (length dst_i.old ≡ q * 4)
+    }
+    ensures { (length dst_r.new ≡ q * 4) × (length dst_i.new ≡ q * 4) }
+{
+    stockham_radix4_m1_stage_opt(src_r, src_i, dst_r, dst_i, q);
+}

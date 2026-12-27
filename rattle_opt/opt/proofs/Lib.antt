@@ -1,0 +1,517 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.core.specs.Lemmas.Numbers.Simd use lanes
+from Rattle.dsp_core.specs.Lemmas.Canon use
+    add-canon-l, add-canon-r, canon, canon-neg, mul-canon-l, mul-canon-r, sub-canon-l, sub-canon-r
+from Rattle.dsp_core.specs.Lemmas.SimdLanes use splat_lane_eq
+from Rattle.dsp_core.specs.Lemmas.SimdLanes64 use
+    simd_add64_cc, simd_mul64_cr, simd_neg64, simd_op64, simd_sub64_cc
+from Rattle.simonw_tools_opt.crate.needs use
+    c2r_pack_conj_batch_opt-pack_scatter-preserved-goal,
+    c2r_pack_conj_batch_opt-pack_tail-preserved-goal, c2r_pack_conj_nofma_f64x4-returns-goal,
+    dft4_nofma_f64x4-returns-goal, r2c_unpack_batch_opt-unpack_scatter-preserved-goal,
+    r2c_unpack_batch_opt-unpack_tail-preserved-goal, r2c_unpack_nofma_f64x4-returns-goal,
+    stockham_radix4_m1_stage_opt-m1_scatter-preserved-goal,
+    stockham_radix4_m1_stage_opt-m1_tail-preserved-goal,
+    stockham_radix4_stage_opt-in_bounds-dst_r-2-goal,
+    stockham_radix4_stage_opt-in_bounds-dst_r-3-goal,
+    stockham_radix4_stage_opt-in_bounds-dst_r-4-goal,
+    stockham_radix4_stage_opt-r4_scatter-preserved-goal,
+    stockham_radix4_stage_opt-r4_simd-init-goal,
+    stockham_radix4_stage_opt-r4_simd-preserved-goal,
+    stockham_radix4_stage_opt-r4_tail-preserved-goal
+from Rattle.simonw_tools_opt.specs use clane_f64, half64, lane_f64
+from RattleIeee.Arithmetic use add, mul, sub
+from RattleIeee.Float use Float, binary64, canonical_nan, canonicalize, neg
+from native.List use elements, get_elem?, get_elem?-eq-get_or, get_or, length, lengths, set
+from native.Nat use mul-le-mul_right
+from std.List use List, [], ◌∷◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use some
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic =
+    ( auto, with_elements, canon, lanes, elements, lengths, get_elem?-eq-get_or )
+
+-- O(1) helper lemmas for 4-lane loads and radix-4 bounds.
+pub lane4_fwd :
+    (xs v : List Float) (base l : ℕ) (x0 x1 x2 x3 : Float)
+    → l < 4
+    → v ≡ x0 ∷ (x1 ∷ (x2 ∷ (x3 ∷ [])))
+    → get_elem? xs base ≡ some x0
+    → get_elem? xs (base + 1) ≡ some x1
+    → get_elem? xs (base + 2) ≡ some x2
+    → get_elem? xs (base + 3) ≡ some x3
+    → lane_f64 v l ≡ lane_f64 xs (base + l)
+lane4_fwd xs v base zero x0 x1 x2 x3 _ hv h0 _ _ _ =
+    grind only (hv, h0, get_elem?-eq-get_or, elements)
+lane4_fwd xs v base (suc zero) x0 x1 x2 x3 _ hv _ h1 _ _ =
+    grind only (hv, h1, get_elem?-eq-get_or, elements)
+lane4_fwd xs v base (suc (suc zero)) x0 x1 x2 x3 _ hv _ _ h2 _ =
+    grind only (hv, h2, get_elem?-eq-get_or, elements)
+lane4_fwd xs v base (suc (suc (suc zero))) x0 x1 x2 x3 _ hv _ _ _ h3 =
+    grind only (hv, h3, get_elem?-eq-get_or, elements)
+lane4_fwd _ _ _ (suc (suc (suc (suc _)))) _ _ _ _ lt _ _ _ _ _ = absurd omega
+
+pub lane4_rev :
+    (xs v : List Float) (mk0 l : ℕ) (x0 x1 x2 x3 : Float)
+    → l < 4
+    → v ≡ x0 ∷ (x1 ∷ (x2 ∷ (x3 ∷ [])))
+    → get_elem? xs mk0 ≡ some x0
+    → get_elem? xs (mk0 - 1) ≡ some x1
+    → get_elem? xs (mk0 - 2) ≡ some x2
+    → get_elem? xs (mk0 - 3) ≡ some x3
+    → lane_f64 v l ≡ lane_f64 xs (mk0 - l)
+lane4_rev xs v mk0 zero x0 x1 x2 x3 _ hv h0 _ _ _ =
+    grind only (hv, h0, get_elem?-eq-get_or, elements)
+lane4_rev xs v mk0 (suc zero) x0 x1 x2 x3 _ hv _ h1 _ _ =
+    grind only (hv, h1, get_elem?-eq-get_or, elements)
+lane4_rev xs v mk0 (suc (suc zero)) x0 x1 x2 x3 _ hv _ _ h2 _ =
+    grind only (hv, h2, get_elem?-eq-get_or, elements)
+lane4_rev xs v mk0 (suc (suc (suc zero))) x0 x1 x2 x3 _ hv _ _ _ h3 =
+    grind only (hv, h3, get_elem?-eq-get_or, elements)
+lane4_rev _ _ _ (suc (suc (suc (suc _)))) _ _ _ _ lt _ _ _ _ _ = absurd omega
+
+pub mul4_opt_bound : (p q m : ℕ) → p < q → p * (4 * m) + 4 * m ≤ q * (4 * m)
+mul4_opt_bound p q m hp =
+    let h : suc p * (4 * m) ≤ q * (4 * m) = mul-le-mul_right (4 * m) omega in
+    omega only (h)
+
+-- ============================================================================
+-- 1. 4-wide AVX2 R2C Hermitian Unpack (`f64x4`, non-FMA, 0 ULP)
+-- ============================================================================
+
+pub r2c_unpack_nofma_f64x4-returns {𝓁} : r2c_unpack_nofma_f64x4-returns-goal {𝓁}
+r2c_unpack_nofma_f64x4-returns known l lt =
+    let hszr = simd_op64 (add binary64) known.args.zr known.args.cr known.add-szr.result l known.add-szr.ensures.value omega omega in
+    let her = simd_mul64_cr known.add-szr.result known.args.half known.mul-er.result l known.mul-er.ensures.value omega omega in
+    let hdzi = simd_op64 (sub binary64) known.args.zi known.args.ci known.sub-dzi.result l known.sub-dzi.ensures.value omega omega in
+    let hei = simd_mul64_cr known.sub-dzi.result known.args.half known.mul-ei.result l known.mul-ei.ensures.value omega omega in
+    let hszi = simd_op64 (add binary64) known.args.zi known.args.ci known.add-szi.result l known.add-szi.ensures.value omega omega in
+    let hor = simd_mul64_cr known.add-szi.result known.args.half known.mul-or_.result l known.mul-or_.ensures.value omega omega in
+    let hdcr = simd_op64 (sub binary64) known.args.cr known.args.zr known.sub-dcr.result l known.sub-dcr.ensures.value omega omega in
+    let hoi = simd_mul64_cr known.sub-dcr.result known.args.half known.mul-oi.result l known.mul-oi.ensures.value omega omega in
+    let ht = known.cmul_f64x4-t.ensures.value l lt in
+    let cm1 = mul-canon-r binary64 (lane_f64 known.args.wr l) (lane_f64 known.mul-or_.result l) in
+    let cm2 = mul-canon-r binary64 (lane_f64 known.args.wi l) (lane_f64 known.mul-oi.result l) in
+    let cm3 = mul-canon-r binary64 (lane_f64 known.args.wr l) (lane_f64 known.mul-oi.result l) in
+    let cm4 = mul-canon-r binary64 (lane_f64 known.args.wi l) (lane_f64 known.mul-or_.result l) in
+    let hxkr = simd_add64_cc known.mul-er.result known.cmul_f64x4-t.result.0 known.add-xkr.result l known.add-xkr.ensures.value omega omega in
+    let hxki = simd_add64_cc known.mul-ei.result known.cmul_f64x4-t.result.1 known.add-xki.result l known.add-xki.ensures.value omega omega in
+    let hxmkr = simd_sub64_cc known.mul-er.result known.cmul_f64x4-t.result.0 known.sub-xmkr.result l known.sub-xmkr.ensures.value omega omega in
+    let hxmki = simd_sub64_cc known.cmul_f64x4-t.result.1 known.mul-ei.result known.sub-xmki.result l known.sub-xmki.ensures.value omega omega in
+    grind_qf only (hszr, her, hdzi, hei, hszi, hor, hdcr, hoi, ht, cm1, cm2, cm3, cm4, hxkr, hxki, hxmkr, hxmki)
+
+pub r2c_unpack_batch_opt-unpack_scatter-preserved {𝓁} : r2c_unpack_batch_opt-unpack_scatter-preserved-goal {𝓁}
+r2c_unpack_batch_opt-unpack_scatter-preserved known =
+    let k = known.unpack_simd.k in
+    let l = known.unpack_scatter.l in
+    let hlt : known.idx.result < known.mk.result =
+        omega only (known.unpack_simd-test.is, known.unpack_scatter-test.is, known.lim.is, known.idx.is, known.mk.is) in
+    ( omega
+    , grind only (lengths, known.unpack_scatter.invariant.1)
+    , grind only (lengths, known.unpack_scatter.invariant.2)
+    , grind (elements, lengths, known.unpack_scatter.invariant.1, known.unpack_scatter.invariant.3, known.idx.is, known.mk.is, hlt)
+    , grind (elements, lengths, known.unpack_scatter.invariant.2, known.unpack_scatter.invariant.4, known.idx.is, known.mk.is, hlt)
+    , grind (elements, lengths, known.unpack_scatter.invariant.1, known.unpack_scatter.invariant.5, known.idx.is, known.mk.is, hlt)
+    , grind (elements, lengths, known.unpack_scatter.invariant.2, known.unpack_scatter.invariant.6, known.idx.is, known.mk.is, hlt)
+    , λ idx h1 hbound.
+        let cases : (idx < k + l) ⊎ (idx ≡ k + l) = omega only (hbound, known.l.is) in
+        elim cases [
+          | inl earlier ↦
+              let prev = known.unpack_scatter.invariant.7 idx h1 earlier in
+              grind (elements, lengths, known.unpack_scatter.invariant.1, known.unpack_scatter.invariant.2,
+                     known.idx.is, known.mk.is, hlt, earlier, prev)
+          | inr current ↦
+              let hhalf = splat_lane_eq 4 half64 known.splat-half_v.result l known.splat-half_v.ensures.value omega in
+              let hzr = lane4_fwd known.args.zr.now known.from_array-vzr.result k l _ _ _ _ omega
+                  known.from_array-vzr.ensures.value known.element-zr-2.is known.element-zr-3.is known.element-zr-4.is known.element-zr-5.is in
+              let hzi = lane4_fwd known.args.zi.now known.from_array-vzi.result k l _ _ _ _ omega
+                  known.from_array-vzi.ensures.value known.element-zi-2.is known.element-zi-3.is known.element-zi-4.is known.element-zi-5.is in
+              let hcr = lane4_rev known.args.zr.now known.from_array-vcr.result known.mk0.result l _ _ _ _ omega
+                  known.from_array-vcr.ensures.value known.element-zr-6.is known.element-zr-7.is known.element-zr-8.is known.element-zr-9.is in
+              let hci = lane4_rev known.args.zi.now known.from_array-vci.result known.mk0.result l _ _ _ _ omega
+                  known.from_array-vci.ensures.value known.element-zi-6.is known.element-zi-7.is known.element-zi-8.is known.element-zi-9.is in
+              let hwr = lane4_fwd known.args.twr.now known.from_array-vwr.result k l _ _ _ _ omega
+                  known.from_array-vwr.ensures.value known.element-twr.is known.element-twr-2.is known.element-twr-3.is known.element-twr-4.is in
+              let hwi = lane4_fwd known.args.twi.now known.from_array-vwi.result k l _ _ _ _ omega
+                  known.from_array-vwi.ensures.value known.element-twi.is known.element-twi-2.is known.element-twi-3.is known.element-twi-4.is in
+              let hmk_eq : known.mk0.result - l ≡ known.args.h - idx = omega only (known.mk0.is, current, known.unpack_simd-test.is, known.lim.is, known.unpack_scatter-test.is) in
+              let hl = known.r2c_unpack_nofma_f64x4-xkr.ensures.value l omega in
+              grind (elements, lengths, get_elem?-eq-get_or,
+                     known.unpack_scatter.invariant.1, known.unpack_scatter.invariant.2,
+                     known.idx.is, known.mk.is, hlt, current, hmk_eq,
+                     hhalf, hzr, hzi, hcr, hci, hwr, hwi, hl,
+                     known.to_array-a_xkr.ensures.value, known.to_array-a_xki.ensures.value,
+                     known.to_array-a_xmkr.ensures.value, known.to_array-a_xmki.ensures.value,
+                     known.element-a_xkr.is, known.element-a_xki.is,
+                     known.element-a_xmkr.is, known.element-a_xmki.is)
+        ] )
+
+pub r2c_unpack_batch_opt-unpack_tail-preserved {𝓁} : r2c_unpack_batch_opt-unpack_tail-preserved-goal {𝓁}
+r2c_unpack_batch_opt-unpack_tail-preserved known =
+    let hk : known.unpack_tail.k < known.mk.result = omega only (known.unpack_tail-test.is, known.lim.is, known.mk.is) in
+    ( omega
+    , omega
+    , grind only (lengths, known.unpack_tail.invariant.2)
+    , grind only (lengths, known.unpack_tail.invariant.3)
+    , grind (elements, lengths, known.unpack_tail.invariant.2, known.unpack_tail.invariant.4, known.mk.is, hk)
+    , grind (elements, lengths, known.unpack_tail.invariant.3, known.unpack_tail.invariant.5, known.mk.is, hk)
+    , grind (elements, lengths, known.unpack_tail.invariant.2, known.unpack_tail.invariant.6, known.mk.is, hk)
+    , grind (elements, lengths, known.unpack_tail.invariant.3, known.unpack_tail.invariant.7, known.mk.is, hk)
+    , λ idx h1 hlt.
+        let cases : (idx < known.unpack_tail.k) ⊎ (idx ≡ known.unpack_tail.k) = omega only (hlt, known.k.is) in
+        elim cases [
+          | inl lt_k ↦
+              let prev = known.unpack_tail.invariant.8 idx h1 lt_k in
+              grind (elements, lengths, known.unpack_tail.invariant.2, known.unpack_tail.invariant.3, known.mk.is, hk, lt_k, prev)
+          | inr eq_k ↦
+              grind (elements, lengths, get_elem?-eq-get_or, known.unpack_tail.invariant.2, known.unpack_tail.invariant.3,
+                     known.mk.is, hk, eq_k,
+                     known.element-zr-2.is, known.element-zi-2.is,
+                     known.element-zr-3.is, known.element-zi-3.is,
+                     known.element-twr.is, known.element-twi.is,
+                     known.r2c_unpack_nofma64-xkr.ensures.value)
+        ] )
+
+-- ============================================================================
+-- 2. 4-wide AVX2 C2R Inverse Conjugate-Pack (`f64x4`, non-FMA, 0 ULP)
+-- ============================================================================
+
+pub c2r_pack_conj_nofma_f64x4-returns {𝓁} : c2r_pack_conj_nofma_f64x4-returns-goal {𝓁}
+c2r_pack_conj_nofma_f64x4-returns known l lt =
+    let hsxr = simd_op64 (add binary64) known.args.xr known.args.yr known.add-sxr.result l known.add-sxr.ensures.value omega omega in
+    let her = simd_mul64_cr known.add-sxr.result known.args.half known.mul-er.result l known.mul-er.ensures.value omega omega in
+    let hdxi = simd_op64 (sub binary64) known.args.xi known.args.yi known.sub-dxi.result l known.sub-dxi.ensures.value omega omega in
+    let hei = simd_mul64_cr known.sub-dxi.result known.args.half known.mul-ei.result l known.mul-ei.ensures.value omega omega in
+    let hdxr = simd_op64 (sub binary64) known.args.xr known.args.yr known.sub-dxr.result l known.sub-dxr.ensures.value omega omega in
+    let hdr = simd_mul64_cr known.sub-dxr.result known.args.half known.mul-dr.result l known.mul-dr.ensures.value omega omega in
+    let hsxi = simd_op64 (add binary64) known.args.xi known.args.yi known.add-sxi.result l known.add-sxi.ensures.value omega omega in
+    let hdi = simd_mul64_cr known.add-sxi.result known.args.half known.mul-di.result l known.mul-di.ensures.value omega omega in
+    let ho = known.conj_cmul_f64x4-o.ensures.value l lt in
+    let cm1 = mul-canon-l binary64 (lane_f64 known.mul-dr.result l) (lane_f64 known.args.wr l) in
+    let cm2 = mul-canon-l binary64 (lane_f64 known.mul-di.result l) (lane_f64 known.args.wi l) in
+    let cm3 = mul-canon-l binary64 (lane_f64 known.mul-di.result l) (lane_f64 known.args.wr l) in
+    let cm4 = mul-canon-l binary64 (lane_f64 known.mul-dr.result l) (lane_f64 known.args.wi l) in
+    let hczkr = simd_sub64_cc known.mul-er.result known.conj_cmul_f64x4-o.result.1 known.sub-czkr.result l known.sub-czkr.ensures.value omega omega in
+    let hsum = simd_add64_cc known.mul-ei.result known.conj_cmul_f64x4-o.result.0 known.add-sum_i.result l known.add-sum_i.ensures.value omega omega in
+    let hneg = simd_neg64 known.add-sum_i.result known.neg-czki.result l known.neg-czki.ensures.value omega in
+    let hcn = canon-neg (lane_f64 known.add-sum_i.result l) in
+    let hczmkr = simd_add64_cc known.mul-er.result known.conj_cmul_f64x4-o.result.1 known.add-czmkr.result l known.add-czmkr.ensures.value omega omega in
+    let hczmki = simd_sub64_cc known.mul-ei.result known.conj_cmul_f64x4-o.result.0 known.sub-czmki.result l known.sub-czmki.ensures.value omega omega in
+    grind_qf only (hsxr, her, hdxi, hei, hdxr, hdr, hsxi, hdi, ho, cm1, cm2, cm3, cm4, hczkr, hsum, hneg, hcn, hczmkr, hczmki)
+
+pub c2r_pack_conj_batch_opt-pack_scatter-preserved {𝓁} : c2r_pack_conj_batch_opt-pack_scatter-preserved-goal {𝓁}
+c2r_pack_conj_batch_opt-pack_scatter-preserved known =
+    let k = known.pack_simd.k in
+    let l = known.pack_scatter.l in
+    let hlt : known.idx.result < known.mk.result =
+        omega only (known.pack_simd-test.is, known.pack_scatter-test.is, known.lim.is, known.idx.is, known.mk.is) in
+    ( omega
+    , grind only (lengths, known.pack_scatter.invariant.1)
+    , grind only (lengths, known.pack_scatter.invariant.2)
+    , grind (elements, lengths, known.pack_scatter.invariant.1, known.pack_scatter.invariant.2,
+             known.pack_scatter.invariant.3, known.idx.is, known.mk.is, hlt)
+    , λ idx h1 hbound.
+        let cases : (idx < k + l) ⊎ (idx ≡ k + l) = omega only (hbound, known.l.is) in
+        elim cases [
+          | inl earlier ↦
+              let prev = known.pack_scatter.invariant.4 idx h1 earlier in
+              grind (elements, lengths, known.pack_scatter.invariant.1, known.pack_scatter.invariant.2,
+                     known.idx.is, known.mk.is, hlt, earlier, prev)
+          | inr current ↦
+              let hhalf = splat_lane_eq 4 half64 known.splat-half_v.result l known.splat-half_v.ensures.value omega in
+              let hxr = lane4_fwd known.args.in_r.now known.from_array-vxr.result k l _ _ _ _ omega
+                  known.from_array-vxr.ensures.value known.element-in_r-3.is known.element-in_r-4.is known.element-in_r-5.is known.element-in_r-6.is in
+              let hxi = lane4_fwd known.args.in_i.now known.from_array-vxi.result k l _ _ _ _ omega
+                  known.from_array-vxi.ensures.value known.element-in_i.is known.element-in_i-2.is known.element-in_i-3.is known.element-in_i-4.is in
+              let hyr = lane4_rev known.args.in_r.now known.from_array-vyr.result known.mk0.result l _ _ _ _ omega
+                  known.from_array-vyr.ensures.value known.element-in_r-7.is known.element-in_r-8.is known.element-in_r-9.is known.element-in_r-10.is in
+              let hyi = lane4_rev known.args.in_i.now known.from_array-vyi.result known.mk0.result l _ _ _ _ omega
+                  known.from_array-vyi.ensures.value known.element-in_i-5.is known.element-in_i-6.is known.element-in_i-7.is known.element-in_i-8.is in
+              let hwr = lane4_fwd known.args.twr.now known.from_array-vwr.result k l _ _ _ _ omega
+                  known.from_array-vwr.ensures.value known.element-twr.is known.element-twr-2.is known.element-twr-3.is known.element-twr-4.is in
+              let hwi = lane4_fwd known.args.twi.now known.from_array-vwi.result k l _ _ _ _ omega
+                  known.from_array-vwi.ensures.value known.element-twi.is known.element-twi-2.is known.element-twi-3.is known.element-twi-4.is in
+              let hmk_eq : known.mk0.result - l ≡ known.args.h - idx = omega only (known.mk0.is, current, known.pack_simd-test.is, known.lim.is, known.pack_scatter-test.is) in
+              let hl = known.c2r_pack_conj_nofma_f64x4-zkr.ensures.value l omega in
+              grind (elements, lengths, get_elem?-eq-get_or,
+                     known.pack_scatter.invariant.1, known.pack_scatter.invariant.2,
+                     known.idx.is, known.mk.is, hlt, current, hmk_eq,
+                     hhalf, hxr, hxi, hyr, hyi, hwr, hwi, hl,
+                     known.to_array-a_zkr.ensures.value, known.to_array-a_zki.ensures.value,
+                     known.to_array-a_zmkr.ensures.value, known.to_array-a_zmki.ensures.value,
+                     known.element-a_zkr.is, known.element-a_zki.is,
+                     known.element-a_zmkr.is, known.element-a_zmki.is)
+        ] )
+
+pub c2r_pack_conj_batch_opt-pack_tail-preserved {𝓁} : c2r_pack_conj_batch_opt-pack_tail-preserved-goal {𝓁}
+c2r_pack_conj_batch_opt-pack_tail-preserved known =
+    let hk : known.pack_tail.k < known.mk.result = omega only (known.pack_tail-test.is, known.lim.is, known.mk.is) in
+    ( omega
+    , omega
+    , grind only (lengths, known.pack_tail.invariant.2)
+    , grind only (lengths, known.pack_tail.invariant.3)
+    , grind (elements, lengths, known.pack_tail.invariant.2, known.pack_tail.invariant.3, known.pack_tail.invariant.4, known.mk.is, hk)
+    , λ idx h1 hlt.
+        let cases : (idx < known.pack_tail.k) ⊎ (idx ≡ known.pack_tail.k) = omega only (hlt, known.k.is) in
+        elim cases [
+          | inl lt_k ↦
+              let prev = known.pack_tail.invariant.5 idx h1 lt_k in
+              grind (elements, lengths, known.pack_tail.invariant.2, known.pack_tail.invariant.3, known.mk.is, hk, lt_k, prev)
+          | inr eq_k ↦
+              grind (elements, lengths, get_elem?-eq-get_or, known.pack_tail.invariant.2, known.pack_tail.invariant.3,
+                     known.mk.is, hk, eq_k,
+                     known.element-in_r-3.is, known.element-in_i.is,
+                     known.element-in_r-4.is, known.element-in_i-2.is,
+                     known.element-twr.is, known.element-twi.is,
+                     known.c2r_pack_conj_nofma64-zkr.ensures.value)
+        ] )
+
+-- ============================================================================
+-- 3. 4-wide AVX2 Radix-4 DFT & Stockham Stage Kernels (`f64x4`, 0 ULP)
+-- ============================================================================
+
+pub dft4_nofma_f64x4-returns {𝓁} : dft4_nofma_f64x4-returns-goal {𝓁}
+dft4_nofma_f64x4-returns known l lt =
+    let ha0r = simd_op64 (add binary64) known.args.r0 known.args.r2 known.add-a0r.result l known.add-a0r.ensures.value omega omega in
+    let ha0i = simd_op64 (add binary64) known.args.i0 known.args.i2 known.add-a0i.result l known.add-a0i.ensures.value omega omega in
+    let ha1r = simd_op64 (sub binary64) known.args.r0 known.args.r2 known.sub-a1r.result l known.sub-a1r.ensures.value omega omega in
+    let ha1i = simd_op64 (sub binary64) known.args.i0 known.args.i2 known.sub-a1i.result l known.sub-a1i.ensures.value omega omega in
+    let hb0r = simd_op64 (add binary64) known.args.r1 known.args.r3 known.add-b0r.result l known.add-b0r.ensures.value omega omega in
+    let hb0i = simd_op64 (add binary64) known.args.i1 known.args.i3 known.add-b0i.result l known.add-b0i.ensures.value omega omega in
+    let hb1r = simd_op64 (sub binary64) known.args.r1 known.args.r3 known.sub-b1r.result l known.sub-b1r.ensures.value omega omega in
+    let hb1i = simd_op64 (sub binary64) known.args.i1 known.args.i3 known.sub-b1i.result l known.sub-b1i.ensures.value omega omega in
+    let hy0r = simd_add64_cc known.add-a0r.result known.add-b0r.result known.add-y0r.result l known.add-y0r.ensures.value omega omega in
+    let hy0i = simd_add64_cc known.add-a0i.result known.add-b0i.result known.add-y0i.result l known.add-y0i.ensures.value omega omega in
+    let hy1r = simd_add64_cc known.sub-a1r.result known.sub-b1i.result known.add-y1r.result l known.add-y1r.ensures.value omega omega in
+    let hy1i = simd_sub64_cc known.sub-a1i.result known.sub-b1r.result known.sub-y1i.result l known.sub-y1i.ensures.value omega omega in
+    let hy2r = simd_sub64_cc known.add-a0r.result known.add-b0r.result known.sub-y2r.result l known.sub-y2r.ensures.value omega omega in
+    let hy2i = simd_sub64_cc known.add-a0i.result known.add-b0i.result known.sub-y2i.result l known.sub-y2i.ensures.value omega omega in
+    let hy3r = simd_sub64_cc known.sub-a1r.result known.sub-b1i.result known.sub-y3r.result l known.sub-y3r.ensures.value omega omega in
+    let hy3i = simd_add64_cc known.sub-a1i.result known.sub-b1r.result known.add-y3i.result l known.add-y3i.ensures.value omega omega in
+    grind_qf only (ha0r, ha0i, ha1r, ha1i, hb0r, hb0i, hb1r, hb1i, hy0r, hy0i, hy1r, hy1i, hy2r, hy2i, hy3r, hy3i)
+
+pub stockham_radix4_m1_stage_opt-m1_scatter-preserved {𝓁} : stockham_radix4_m1_stage_opt-m1_scatter-preserved-goal {𝓁}
+stockham_radix4_m1_stage_opt-m1_scatter-preserved known =
+    let p = known.m1_simd.p in
+    let l = known.m1_scatter.l in
+    let q = known.args.q in
+    ( omega
+    , grind only (lengths, known.m1_scatter.invariant.1)
+    , grind only (lengths, known.m1_scatter.invariant.2)
+    , λ pp hbound.
+        let cases : (pp < p + l) ⊎ (pp ≡ p + l) = omega only (hbound, known.l.is) in
+        elim cases [
+          | inl earlier ↦
+              let prev = known.m1_scatter.invariant.3 pp earlier in
+              grind (elements, lengths, known.m1_scatter.invariant.1, known.m1_scatter.invariant.2,
+                     known.o.is, earlier, prev)
+          | inr current ↦
+              let hr0 = lane4_fwd known.args.src_r.now known.from_array-r0.result p l _ _ _ _ omega
+                  known.from_array-r0.ensures.value known.element-src_r.is known.element-src_r-2.is known.element-src_r-3.is known.element-src_r-4.is in
+              let hi0 = lane4_fwd known.args.src_i.now known.from_array-i0.result p l _ _ _ _ omega
+                  known.from_array-i0.ensures.value known.element-src_i.is known.element-src_i-2.is known.element-src_i-3.is known.element-src_i-4.is in
+              let hr1 = lane4_fwd known.args.src_r.now known.from_array-r1.result (p + q) l _ _ _ _ omega
+                  known.from_array-r1.ensures.value known.element-src_r-5.is known.element-src_r-6.is known.element-src_r-7.is known.element-src_r-8.is in
+              let hi1 = lane4_fwd known.args.src_i.now known.from_array-i1.result (p + q) l _ _ _ _ omega
+                  known.from_array-i1.ensures.value known.element-src_i-5.is known.element-src_i-6.is known.element-src_i-7.is known.element-src_i-8.is in
+              let hr2 = lane4_fwd known.args.src_r.now known.from_array-r2.result (p + known.q2.result) l _ _ _ _ omega
+                  known.from_array-r2.ensures.value known.element-src_r-9.is known.element-src_r-10.is known.element-src_r-11.is known.element-src_r-12.is in
+              let hi2 = lane4_fwd known.args.src_i.now known.from_array-i2.result (p + known.q2.result) l _ _ _ _ omega
+                  known.from_array-i2.ensures.value known.element-src_i-9.is known.element-src_i-10.is known.element-src_i-11.is known.element-src_i-12.is in
+              let hr3 = lane4_fwd known.args.src_r.now known.from_array-r3.result (p + known.q3.result) l _ _ _ _ omega
+                  known.from_array-r3.ensures.value known.element-src_r-13.is known.element-src_r-14.is known.element-src_r-15.is known.element-src_r-16.is in
+              let hi3 = lane4_fwd known.args.src_i.now known.from_array-i3.result (p + known.q3.result) l _ _ _ _ omega
+                  known.from_array-i3.ensures.value known.element-src_i-13.is known.element-src_i-14.is known.element-src_i-15.is known.element-src_i-16.is in
+              let hl = known.dft4_nofma_f64x4-y0r.ensures.value l omega in
+              let hlen_r : length known.m1_scatter.dst_r ≡ q * 4 = known.m1_scatter.invariant.1 in
+              let hlen_i : length known.m1_scatter.dst_i ≡ q * 4 = known.m1_scatter.invariant.2 in
+              let ho_bound : known.o.result + 3 < q * 4 = omega only (known.o.is, known.m1_simd-test.is, known.m1_scatter-test.is) in
+              let h0r : clane_f64 (set (set (set (set known.m1_scatter.dst_r known.o.result known.element-ay0r.value) (known.o.result + 1) known.element-ay1r.value) (known.o.result + 2) known.element-ay2r.value) (known.o.result + 3) known.element-ay3r.value) (pp * 4) ≡ clane_f64 known.dft4_nofma_f64x4-y0r.result.0.0 l =
+                  grind only (elements, lengths, get_elem?-eq-get_or, hlen_r, ho_bound, known.o.is, current, known.to_array-ay0r.ensures.value, known.element-ay0r.is) in
+              let h0i : clane_f64 (set (set (set (set known.m1_scatter.dst_i known.o.result known.element-ay0i.value) (known.o.result + 1) known.element-ay1i.value) (known.o.result + 2) known.element-ay2i.value) (known.o.result + 3) known.element-ay3i.value) (pp * 4) ≡ clane_f64 known.dft4_nofma_f64x4-y0r.result.0.1 l =
+                  grind only (elements, lengths, get_elem?-eq-get_or, hlen_i, ho_bound, known.o.is, current, known.to_array-ay0i.ensures.value, known.element-ay0i.is) in
+              let h1r : clane_f64 (set (set (set (set known.m1_scatter.dst_r known.o.result known.element-ay0r.value) (known.o.result + 1) known.element-ay1r.value) (known.o.result + 2) known.element-ay2r.value) (known.o.result + 3) known.element-ay3r.value) (pp * 4 + 1) ≡ clane_f64 known.dft4_nofma_f64x4-y0r.result.1.0 l =
+                  grind only (elements, lengths, get_elem?-eq-get_or, hlen_r, ho_bound, known.o.is, current, known.to_array-ay1r.ensures.value, known.element-ay1r.is) in
+              let h1i : clane_f64 (set (set (set (set known.m1_scatter.dst_i known.o.result known.element-ay0i.value) (known.o.result + 1) known.element-ay1i.value) (known.o.result + 2) known.element-ay2i.value) (known.o.result + 3) known.element-ay3i.value) (pp * 4 + 1) ≡ clane_f64 known.dft4_nofma_f64x4-y0r.result.1.1 l =
+                  grind only (elements, lengths, get_elem?-eq-get_or, hlen_i, ho_bound, known.o.is, current, known.to_array-ay1i.ensures.value, known.element-ay1i.is) in
+              let h2r : clane_f64 (set (set (set (set known.m1_scatter.dst_r known.o.result known.element-ay0r.value) (known.o.result + 1) known.element-ay1r.value) (known.o.result + 2) known.element-ay2r.value) (known.o.result + 3) known.element-ay3r.value) (pp * 4 + 2) ≡ clane_f64 known.dft4_nofma_f64x4-y0r.result.2.0 l =
+                  grind only (elements, lengths, get_elem?-eq-get_or, hlen_r, ho_bound, known.o.is, current, known.to_array-ay2r.ensures.value, known.element-ay2r.is) in
+              let h2i : clane_f64 (set (set (set (set known.m1_scatter.dst_i known.o.result known.element-ay0i.value) (known.o.result + 1) known.element-ay1i.value) (known.o.result + 2) known.element-ay2i.value) (known.o.result + 3) known.element-ay3i.value) (pp * 4 + 2) ≡ clane_f64 known.dft4_nofma_f64x4-y0r.result.2.1 l =
+                  grind only (elements, lengths, get_elem?-eq-get_or, hlen_i, ho_bound, known.o.is, current, known.to_array-ay2i.ensures.value, known.element-ay2i.is) in
+              let h3r : clane_f64 (set (set (set (set known.m1_scatter.dst_r known.o.result known.element-ay0r.value) (known.o.result + 1) known.element-ay1r.value) (known.o.result + 2) known.element-ay2r.value) (known.o.result + 3) known.element-ay3r.value) (pp * 4 + 3) ≡ clane_f64 known.dft4_nofma_f64x4-y0r.result.3.0 l =
+                  grind only (elements, lengths, get_elem?-eq-get_or, hlen_r, ho_bound, known.o.is, current, known.to_array-ay3r.ensures.value, known.element-ay3r.is) in
+              let h3i : clane_f64 (set (set (set (set known.m1_scatter.dst_i known.o.result known.element-ay0i.value) (known.o.result + 1) known.element-ay1i.value) (known.o.result + 2) known.element-ay2i.value) (known.o.result + 3) known.element-ay3i.value) (pp * 4 + 3) ≡ clane_f64 known.dft4_nofma_f64x4-y0r.result.3.1 l =
+                  grind only (elements, lengths, get_elem?-eq-get_or, hlen_i, ho_bound, known.o.is, current, known.to_array-ay3i.ensures.value, known.element-ay3i.is) in
+              grind_qf only (h0r, h0i, h1r, h1i, h2r, h2i, h3r, h3i, hr0, hi0, hr1, hi1, hr2, hi2, hr3, hi3, hl, known.q2.is, known.q3.is, current)
+        ] )
+
+pub stockham_radix4_m1_stage_opt-m1_tail-preserved {𝓁} : stockham_radix4_m1_stage_opt-m1_tail-preserved-goal {𝓁}
+stockham_radix4_m1_stage_opt-m1_tail-preserved known =
+    ( omega
+    , grind only (lengths, known.m1_tail.invariant.1)
+    , grind only (lengths, known.m1_tail.invariant.2)
+    , λ pp hbound.
+        let cases : (pp < known.m1_tail.p) ⊎ (pp ≡ known.m1_tail.p) = omega only (hbound, known.p.is) in
+        elim cases [
+          | inl lt_p ↦
+              let prev = known.m1_tail.invariant.3 pp lt_p in
+              grind (elements, lengths, known.m1_tail.invariant.1, known.m1_tail.invariant.2, known.o.is, lt_p, prev)
+          | inr eq_p ↦
+              grind (elements, lengths, get_elem?-eq-get_or,
+                     known.m1_tail.invariant.1, known.m1_tail.invariant.2,
+                     known.o.is, known.q2.is, known.q3.is, eq_p,
+                     known.element-src_r.is, known.element-src_i.is,
+                     known.element-src_r-2.is, known.element-src_i-2.is,
+                     known.element-src_r-3.is, known.element-src_i-3.is,
+                     known.element-src_r-4.is, known.element-src_i-4.is,
+                     known.dft4_nofma64_base-y0r.ensures.value)
+        ] )
+
+pub stockham_radix4_stage_opt-r4_simd-init {𝓁} : stockham_radix4_stage_opt-r4_simd-init-goal {𝓁}
+stockham_radix4_stage_opt-r4_simd-init known =
+    let hb = mul4_opt_bound known.r4_outer.p known.args.q known.args.m known.r4_outer-test.is in
+    ( omega
+    , grind only (hb, known.out_p.is, known.m4.is)
+    , known.r4_outer.invariant.1
+    , known.r4_outer.invariant.2
+    , known.r4_outer.invariant.3
+    , λ jj hjj. absurd omega )
+
+pub stockham_radix4_stage_opt-in_bounds-dst_r-2 {𝓁} : stockham_radix4_stage_opt-in_bounds-dst_r-2-goal {𝓁}
+stockham_radix4_stage_opt-in_bounds-dst_r-2 known =
+    grind only (lengths, known.r4_scatter.invariant.1, known.r4_scatter.invariant.2,
+                known.o0.is, known.r4_simd-test.is, known.r4_scatter-test.is)
+
+pub stockham_radix4_stage_opt-in_bounds-dst_r-3 {𝓁} : stockham_radix4_stage_opt-in_bounds-dst_r-3-goal {𝓁}
+stockham_radix4_stage_opt-in_bounds-dst_r-3 known =
+    grind only (lengths, known.r4_scatter.invariant.1, known.r4_scatter.invariant.2,
+                known.o0.is, known.m2.is, known.r4_simd-test.is, known.r4_scatter-test.is)
+
+pub stockham_radix4_stage_opt-in_bounds-dst_r-4 {𝓁} : stockham_radix4_stage_opt-in_bounds-dst_r-4-goal {𝓁}
+stockham_radix4_stage_opt-in_bounds-dst_r-4 known =
+    grind only (lengths, known.r4_scatter.invariant.1, known.r4_scatter.invariant.2,
+                known.o0.is, known.m3.is, known.r4_simd-test.is, known.r4_scatter-test.is)
+
+pub stockham_radix4_stage_opt-r4_simd-preserved {𝓁} : stockham_radix4_stage_opt-r4_simd-preserved-goal {𝓁}
+stockham_radix4_stage_opt-r4_simd-preserved known =
+    let hl4 : known.r4_scatter.l ≡ 4 = omega only (known.r4_scatter.invariant.0, known.r4_scatter-test.is) in
+    ( omega
+    , known.r4_scatter.invariant.1
+    , known.r4_scatter.invariant.2
+    , known.r4_scatter.invariant.3
+    , known.r4_scatter.invariant.4
+    , λ jj hjj. known.r4_scatter.invariant.5 jj (omega only (hjj, known.j.is, hl4)) )
+
+pub stockham_radix4_stage_opt-r4_scatter-preserved {𝓁} : stockham_radix4_stage_opt-r4_scatter-preserved-goal {𝓁}
+stockham_radix4_stage_opt-r4_scatter-preserved known =
+    let j = known.r4_simd.j in
+    let l = known.r4_scatter.l in
+    let hb = known.r4_scatter.invariant.1 in
+    ( omega
+    , hb
+    , grind only (lengths, known.r4_scatter.invariant.2)
+    , grind only (lengths, known.r4_scatter.invariant.3)
+    , λ pp jj hpp hjj.
+        let hsep = mul4_opt_bound pp known.r4_outer.p known.args.m hpp in
+        let prev = known.r4_scatter.invariant.4 pp jj hpp hjj in
+        grind (elements, lengths, known.r4_scatter.invariant.2, known.r4_scatter.invariant.3,
+               hsep, hb, known.out_p.is, known.m2.is, known.m3.is, known.m4.is,
+               known.o0.is, known.r4_simd-test.is, known.r4_scatter-test.is, hjj, prev)
+    , λ jj hbound.
+        let cases : (jj < j + l) ⊎ (jj ≡ j + l) = omega only (hbound, known.l.is) in
+        elim cases [
+          | inl earlier ↦
+              let prev = known.r4_scatter.invariant.5 jj earlier in
+              grind (elements, lengths, known.r4_scatter.invariant.2, known.r4_scatter.invariant.3,
+                     hb, known.out_p.is, known.m2.is, known.m3.is, known.m4.is,
+                     known.o0.is, known.r4_simd-test.is, known.r4_scatter-test.is, earlier, prev)
+          | inr current ↦
+              let ha0r = lane4_fwd known.args.src_r.now known.from_array-a0r.result known.b0.result l _ _ _ _ omega
+                  known.from_array-a0r.ensures.value known.element-src_r.is known.element-src_r-2.is known.element-src_r-3.is known.element-src_r-4.is in
+              let ha0i = lane4_fwd known.args.src_i.now known.from_array-a0i.result known.b0.result l _ _ _ _ omega
+                  known.from_array-a0i.ensures.value known.element-src_i.is known.element-src_i-2.is known.element-src_i-3.is known.element-src_i-4.is in
+              let ha1r = lane4_fwd known.args.src_r.now known.from_array-a1r.result known.b1.result l _ _ _ _ omega
+                  known.from_array-a1r.ensures.value known.element-src_r-5.is known.element-src_r-6.is known.element-src_r-7.is known.element-src_r-8.is in
+              let ha1i = lane4_fwd known.args.src_i.now known.from_array-a1i.result known.b1.result l _ _ _ _ omega
+                  known.from_array-a1i.ensures.value known.element-src_i-5.is known.element-src_i-6.is known.element-src_i-7.is known.element-src_i-8.is in
+              let ha2r = lane4_fwd known.args.src_r.now known.from_array-a2r.result known.b2.result l _ _ _ _ omega
+                  known.from_array-a2r.ensures.value known.element-src_r-9.is known.element-src_r-10.is known.element-src_r-11.is known.element-src_r-12.is in
+              let ha2i = lane4_fwd known.args.src_i.now known.from_array-a2i.result known.b2.result l _ _ _ _ omega
+                  known.from_array-a2i.ensures.value known.element-src_i-9.is known.element-src_i-10.is known.element-src_i-11.is known.element-src_i-12.is in
+              let ha3r = lane4_fwd known.args.src_r.now known.from_array-a3r.result known.b3.result l _ _ _ _ omega
+                  known.from_array-a3r.ensures.value known.element-src_r-13.is known.element-src_r-14.is known.element-src_r-15.is known.element-src_r-16.is in
+              let ha3i = lane4_fwd known.args.src_i.now known.from_array-a3i.result known.b3.result l _ _ _ _ omega
+                  known.from_array-a3i.ensures.value known.element-src_i-13.is known.element-src_i-14.is known.element-src_i-15.is known.element-src_i-16.is in
+              let hw1r = lane4_fwd known.args.tw1r.now known.from_array-w1r.result j l _ _ _ _ omega
+                  known.from_array-w1r.ensures.value known.element-tw1r.is known.element-tw1r-2.is known.element-tw1r-3.is known.element-tw1r-4.is in
+              let hw1i = lane4_fwd known.args.tw1i.now known.from_array-w1i.result j l _ _ _ _ omega
+                  known.from_array-w1i.ensures.value known.element-tw1i.is known.element-tw1i-2.is known.element-tw1i-3.is known.element-tw1i-4.is in
+              let hw2r = lane4_fwd known.args.tw2r.now known.from_array-w2r.result j l _ _ _ _ omega
+                  known.from_array-w2r.ensures.value known.element-tw2r.is known.element-tw2r-2.is known.element-tw2r-3.is known.element-tw2r-4.is in
+              let hw2i = lane4_fwd known.args.tw2i.now known.from_array-w2i.result j l _ _ _ _ omega
+                  known.from_array-w2i.ensures.value known.element-tw2i.is known.element-tw2i-2.is known.element-tw2i-3.is known.element-tw2i-4.is in
+              let hw3r = lane4_fwd known.args.tw3r.now known.from_array-w3r.result j l _ _ _ _ omega
+                  known.from_array-w3r.ensures.value known.element-tw3r.is known.element-tw3r-2.is known.element-tw3r-3.is known.element-tw3r-4.is in
+              let hw3i = lane4_fwd known.args.tw3i.now known.from_array-w3i.result j l _ _ _ _ omega
+                  known.from_array-w3i.ensures.value known.element-tw3i.is known.element-tw3i-2.is known.element-tw3i-3.is known.element-tw3i-4.is in
+              let hl = known.stockham_radix4_step_f64x4-y0r.ensures.value l omega in
+              grind (elements, lengths, get_elem?-eq-get_or,
+                     known.r4_scatter.invariant.2, known.r4_scatter.invariant.3,
+                     hb, known.out_p.is, known.in_p.is, known.stride.is, known.s2.is, known.s3.is,
+                     known.m2.is, known.m3.is, known.m4.is, known.o0.is,
+                     known.b0.is, known.b1.is, known.b2.is, known.b3.is,
+                     known.r4_simd-test.is, known.r4_scatter-test.is, current,
+                     ha0r, ha0i, ha1r, ha1i, ha2r, ha2i, ha3r, ha3i,
+                     hw1r, hw1i, hw2r, hw2i, hw3r, hw3i, hl,
+                     known.to_array-ay0r.ensures.value, known.to_array-ay0i.ensures.value,
+                     known.to_array-ay1r.ensures.value, known.to_array-ay1i.ensures.value,
+                     known.to_array-ay2r.ensures.value, known.to_array-ay2i.ensures.value,
+                     known.to_array-ay3r.ensures.value, known.to_array-ay3i.ensures.value,
+                     known.element-ay0r.is, known.element-ay0i.is,
+                     known.element-ay1r.is, known.element-ay1i.is,
+                     known.element-ay2r.is, known.element-ay2i.is,
+                     known.element-ay3r.is, known.element-ay3i.is)
+        ] )
+
+pub stockham_radix4_stage_opt-r4_tail-preserved {𝓁} : stockham_radix4_stage_opt-r4_tail-preserved-goal {𝓁}
+stockham_radix4_stage_opt-r4_tail-preserved known =
+    let hb = known.r4_tail.invariant.1 in
+    ( omega
+    , hb
+    , grind only (lengths, known.r4_tail.invariant.2)
+    , grind only (lengths, known.r4_tail.invariant.3)
+    , λ pp jj hpp hjj.
+        let hsep = mul4_opt_bound pp known.r4_outer.p known.args.m hpp in
+        let prev = known.r4_tail.invariant.4 pp jj hpp hjj in
+        grind (elements, lengths, known.r4_tail.invariant.2, known.r4_tail.invariant.3,
+               hsep, hb, known.out_p.is, known.m2.is, known.m3.is, known.m4.is,
+               known.o0.is, known.r4_tail-test.is, hjj, prev)
+    , λ jj hjj.
+        let cases : (jj < known.r4_tail.j) ⊎ (jj ≡ known.r4_tail.j) = omega only (hjj, known.j.is) in
+        elim cases [
+          | inl lt_j ↦
+              let prev = known.r4_tail.invariant.5 jj lt_j in
+              grind (elements, lengths, known.r4_tail.invariant.2, known.r4_tail.invariant.3,
+                     hb, known.out_p.is, known.m2.is, known.m3.is, known.m4.is,
+                     known.o0.is, known.r4_tail-test.is, lt_j, prev)
+          | inr eq_j ↦
+              grind (elements, lengths, get_elem?-eq-get_or,
+                     known.r4_tail.invariant.2, known.r4_tail.invariant.3,
+                     hb, known.out_p.is, known.in_p.is, known.stride.is, known.s2.is, known.s3.is,
+                     known.m2.is, known.m3.is, known.m4.is, known.o0.is, known.i0.is,
+                     known.r4_tail-test.is, eq_j,
+                     known.element-src_r.is, known.element-src_i.is,
+                     known.element-src_r-2.is, known.element-src_i-2.is,
+                     known.element-src_r-3.is, known.element-src_i-3.is,
+                     known.element-src_r-4.is, known.element-src_i-4.is,
+                     known.element-tw1r.is, known.element-tw1i.is,
+                     known.element-tw2r.is, known.element-tw2i.is,
+                     known.element-tw3r.is, known.element-tw3i.is,
+                     known.stockham_radix4_step_base-y0r.ensures.value)
+        ] )

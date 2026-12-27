@@ -1,0 +1,7 @@
+bazel-*
+build/
+.bazelrc.local
+MODULE.bazel.lock
+bench/*.json
+**/__pycache__/
+*.pyc

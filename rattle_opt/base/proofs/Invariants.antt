@@ -1,0 +1,131 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌≤◌
+from Rattle.simonw_tools_base.crate.given use
+    c2r_pack_conj_batch_base-given, r2c_unpack_batch_base-given, stockham_radix4_stage_base-given
+from Rattle.simonw_tools_base.specs use
+    c2r_dc_conj64, c2r_pack_conj_nofma64, clane_f64, half64, lane_f64, r2c_dc64, r2c_nyq64,
+    r2c_unpack_nofma64, stockham_r4_nofma64, zero64
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub r2c_unpack_batch_base {𝓁} : r2c_unpack_batch_base-given {𝓁, _}
+r2c_unpack_batch_base = record {
+  unpack = λ now.
+    (1 ≤ now.k)
+    × (now.k ≤ (now.h + 1) / 2)
+    × (length now.out_r.old ≡ now.h + 1)
+    × (length now.out_i.old ≡ now.h + 1)
+    × (clane_f64 now.out_r.old 0 ≡ r2c_dc64 (lane_f64 now.zr.now 0) (lane_f64 now.zi.now 0))
+    × (clane_f64 now.out_i.old 0 ≡ zero64)
+    × (clane_f64 now.out_r.old now.h ≡ r2c_nyq64 (lane_f64 now.zr.now 0) (lane_f64 now.zi.now 0))
+    × (clane_f64 now.out_i.old now.h ≡ zero64)
+    × ((idx : ℕ) → 1 ≤ idx → idx < now.k →
+        ((clane_f64 now.out_r.old idx, clane_f64 now.out_i.old idx),
+         (clane_f64 now.out_r.old (now.h - idx), clane_f64 now.out_i.old (now.h - idx)))
+        ≡ r2c_unpack_nofma64
+            half64
+            (lane_f64 now.zr.now idx) (lane_f64 now.zi.now idx)
+            (lane_f64 now.zr.now (now.h - idx)) (lane_f64 now.zi.now (now.h - idx))
+            (lane_f64 now.twr.now idx) (lane_f64 now.twi.now idx));
+  unpack-measure = λ now. (now.h + 1) / 2 - now.k;
+}
+
+abbrev pub c2r_pack_conj_batch_base {𝓁} : c2r_pack_conj_batch_base-given {𝓁, _}
+c2r_pack_conj_batch_base = record {
+  pack = λ now.
+    (1 ≤ now.k)
+    × (now.k ≤ (now.h + 1) / 2)
+    × (length now.zr.old ≡ now.h)
+    × (length now.zi.old ≡ now.h)
+    × ((clane_f64 now.zr.old 0, clane_f64 now.zi.old 0)
+        ≡ c2r_dc_conj64 half64 (lane_f64 now.in_r.now 0) (lane_f64 now.in_r.now now.h))
+    × ((idx : ℕ) → 1 ≤ idx → idx < now.k →
+        ((clane_f64 now.zr.old idx, clane_f64 now.zi.old idx),
+         (clane_f64 now.zr.old (now.h - idx), clane_f64 now.zi.old (now.h - idx)))
+        ≡ c2r_pack_conj_nofma64
+            half64
+            (lane_f64 now.in_r.now idx) (lane_f64 now.in_i.now idx)
+            (lane_f64 now.in_r.now (now.h - idx)) (lane_f64 now.in_i.now (now.h - idx))
+            (lane_f64 now.twr.now idx) (lane_f64 now.twi.now idx));
+  pack-measure = λ now. (now.h + 1) / 2 - now.k;
+}
+
+abbrev pub stockham_radix4_stage_base {𝓁} : stockham_radix4_stage_base-given {𝓁, _}
+stockham_radix4_stage_base = record {
+  outer = λ now.
+    (now.p ≤ now.q)
+    × (length now.dst_r.old ≡ now.q * (4 * now.m))
+    × (length now.dst_i.old ≡ now.q * (4 * now.m))
+    × ((pp : ℕ) → (jj : ℕ) → pp < now.p → jj < now.m →
+        ((clane_f64 now.dst_r.old (pp * (4 * now.m) + jj),
+          clane_f64 now.dst_i.old (pp * (4 * now.m) + jj)),
+         (clane_f64 now.dst_r.old (pp * (4 * now.m) + now.m + jj),
+          clane_f64 now.dst_i.old (pp * (4 * now.m) + now.m + jj)),
+         (clane_f64 now.dst_r.old (pp * (4 * now.m) + 2 * now.m + jj),
+          clane_f64 now.dst_i.old (pp * (4 * now.m) + 2 * now.m + jj)),
+         (clane_f64 now.dst_r.old (pp * (4 * now.m) + 3 * now.m + jj),
+          clane_f64 now.dst_i.old (pp * (4 * now.m) + 3 * now.m + jj)))
+        ≡ stockham_r4_nofma64
+            (lane_f64 now.src_r.now (pp * now.m + jj))
+            (lane_f64 now.src_i.now (pp * now.m + jj))
+            (lane_f64 now.src_r.now (pp * now.m + jj + now.q * now.m))
+            (lane_f64 now.src_i.now (pp * now.m + jj + now.q * now.m))
+            (lane_f64 now.src_r.now (pp * now.m + jj + 2 * (now.q * now.m)))
+            (lane_f64 now.src_i.now (pp * now.m + jj + 2 * (now.q * now.m)))
+            (lane_f64 now.src_r.now (pp * now.m + jj + 3 * (now.q * now.m)))
+            (lane_f64 now.src_i.now (pp * now.m + jj + 3 * (now.q * now.m)))
+            (lane_f64 now.tw1r.now jj) (lane_f64 now.tw1i.now jj)
+            (lane_f64 now.tw2r.now jj) (lane_f64 now.tw2i.now jj)
+            (lane_f64 now.tw3r.now jj) (lane_f64 now.tw3i.now jj));
+  outer-measure = λ now. now.q - now.p;
+  inner = λ now.
+    (now.j ≤ now.m)
+    × (length now.dst_r.old ≡ now.q * (4 * now.m))
+    × (length now.dst_i.old ≡ now.q * (4 * now.m))
+    × ((pp : ℕ) → (jj : ℕ) → pp < now.p → jj < now.m →
+        ((clane_f64 now.dst_r.old (pp * (4 * now.m) + jj),
+          clane_f64 now.dst_i.old (pp * (4 * now.m) + jj)),
+         (clane_f64 now.dst_r.old (pp * (4 * now.m) + now.m + jj),
+          clane_f64 now.dst_i.old (pp * (4 * now.m) + now.m + jj)),
+         (clane_f64 now.dst_r.old (pp * (4 * now.m) + 2 * now.m + jj),
+          clane_f64 now.dst_i.old (pp * (4 * now.m) + 2 * now.m + jj)),
+         (clane_f64 now.dst_r.old (pp * (4 * now.m) + 3 * now.m + jj),
+          clane_f64 now.dst_i.old (pp * (4 * now.m) + 3 * now.m + jj)))
+        ≡ stockham_r4_nofma64
+            (lane_f64 now.src_r.now (pp * now.m + jj))
+            (lane_f64 now.src_i.now (pp * now.m + jj))
+            (lane_f64 now.src_r.now (pp * now.m + jj + now.q * now.m))
+            (lane_f64 now.src_i.now (pp * now.m + jj + now.q * now.m))
+            (lane_f64 now.src_r.now (pp * now.m + jj + 2 * (now.q * now.m)))
+            (lane_f64 now.src_i.now (pp * now.m + jj + 2 * (now.q * now.m)))
+            (lane_f64 now.src_r.now (pp * now.m + jj + 3 * (now.q * now.m)))
+            (lane_f64 now.src_i.now (pp * now.m + jj + 3 * (now.q * now.m)))
+            (lane_f64 now.tw1r.now jj) (lane_f64 now.tw1i.now jj)
+            (lane_f64 now.tw2r.now jj) (lane_f64 now.tw2i.now jj)
+            (lane_f64 now.tw3r.now jj) (lane_f64 now.tw3i.now jj))
+    × ((jj : ℕ) → jj < now.j →
+        ((clane_f64 now.dst_r.old (now.p * (4 * now.m) + jj),
+          clane_f64 now.dst_i.old (now.p * (4 * now.m) + jj)),
+         (clane_f64 now.dst_r.old (now.p * (4 * now.m) + now.m + jj),
+          clane_f64 now.dst_i.old (now.p * (4 * now.m) + now.m + jj)),
+         (clane_f64 now.dst_r.old (now.p * (4 * now.m) + 2 * now.m + jj),
+          clane_f64 now.dst_i.old (now.p * (4 * now.m) + 2 * now.m + jj)),
+         (clane_f64 now.dst_r.old (now.p * (4 * now.m) + 3 * now.m + jj),
+          clane_f64 now.dst_i.old (now.p * (4 * now.m) + 3 * now.m + jj)))
+        ≡ stockham_r4_nofma64
+            (lane_f64 now.src_r.now (now.p * now.m + jj))
+            (lane_f64 now.src_i.now (now.p * now.m + jj))
+            (lane_f64 now.src_r.now (now.p * now.m + jj + now.q * now.m))
+            (lane_f64 now.src_i.now (now.p * now.m + jj + now.q * now.m))
+            (lane_f64 now.src_r.now (now.p * now.m + jj + 2 * (now.q * now.m)))
+            (lane_f64 now.src_i.now (now.p * now.m + jj + 2 * (now.q * now.m)))
+            (lane_f64 now.src_r.now (now.p * now.m + jj + 3 * (now.q * now.m)))
+            (lane_f64 now.src_i.now (now.p * now.m + jj + 3 * (now.q * now.m)))
+            (lane_f64 now.tw1r.now jj) (lane_f64 now.tw1i.now jj)
+            (lane_f64 now.tw2r.now jj) (lane_f64 now.tw2i.now jj)
+            (lane_f64 now.tw3r.now jj) (lane_f64 now.tw3i.now jj));
+  inner-measure = λ now. now.m - now.j;
+}

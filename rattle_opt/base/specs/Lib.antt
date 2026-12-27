@@ -1,0 +1,16 @@
+-- SPDX-License-Identifier: MIT
+pub mod StftFft
+
+pub from Rattle.dsp_core.specs.Lanes use clane_f64, lane_f64, zero64
+pub from Rattle.dsp_core.specs.Complex use cmul64, conj_cmul64
+pub from Rattle.dsp_core.specs.Fft use dft2_64
+
+pub from Rattle.simonw_tools_base.specs.StftFft use
+    c2r_dc_conj64, c2r_pack_conj_nofma64, c2r_pack_conj_zk_im_q, c2r_pack_conj_zk_re_q,
+    c2r_pack_conj_zmk_im_q, c2r_pack_conj_zmk_re_q, dft3_nofma64, dft3_q_y1i, dft3_q_y1r,
+    dft3_q_y2i, dft3_q_y2r, dft4_nofma64, dft5_nofma64, dft5_q_y1i, dft5_q_y1r, dft5_q_y2i,
+    dft5_q_y2r, dft5_q_y3i, dft5_q_y3r, dft5_q_y4i, dft5_q_y4r, direct_dft3_q_y1i,
+    direct_dft3_q_y1r, direct_dft3_q_y2i, direct_dft3_q_y2r, direct_dft5_q_y1i, direct_dft5_q_y1r,
+    direct_dft5_q_y2i, direct_dft5_q_y2r, direct_dft5_q_y3i, direct_dft5_q_y3r, direct_dft5_q_y4i,
+    direct_dft5_q_y4r, half64, r2c_dc64, r2c_nyq64, r2c_unpack_nofma64, stockham_r2_nofma64,
+    stockham_r3_nofma64, stockham_r4_nofma64, stockham_r5_nofma64

@@ -1,0 +1,7 @@
+-- SPDX-License-Identifier: MIT
+-- Re-export all specifications from `simonw_tools_base` (and `dsp_core`) with ZERO duplication.
+
+pub from Rattle.simonw_tools_base.specs use
+    c2r_dc_conj64, c2r_pack_conj_nofma64, clane_f64, cmul64, conj_cmul64, dft2_64, dft3_nofma64,
+    dft4_nofma64, dft5_nofma64, half64, lane_f64, r2c_dc64, r2c_nyq64, r2c_unpack_nofma64,
+    stockham_r2_nofma64, stockham_r3_nofma64, stockham_r4_nofma64, stockham_r5_nofma64, zero64

@@ -1,0 +1,17 @@
+load("@rattle//bazel:rules.bzl", "rattle_library", "rattle_test")
+
+rattle_library(
+    name = "simonw_tools_opt",
+    deps = [
+        "//base:simonw_tools_base",
+        "@rattle//library/std",
+        "@rattle_dsp_proofs//dsp_core",
+    ],
+    visibility = ["//:__subpackages__"],
+)
+
+rattle_test(
+    name = "simonw_tools_opt_test",
+    size = "small",
+    crate = ":simonw_tools_opt",
+)

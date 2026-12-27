@@ -1,0 +1,135 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod DftAlgebra
+
+from Prim.Native.Nat use suc, ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.dsp_core.specs.Lemmas.Canon use add-canon-l, add-canon-r, canon
+from Rattle.simonw_tools_base.specs use clane_f64, half64, lane_f64
+from RattleIeee.Arithmetic use add, mul
+from RattleIeee.Bits use of_bits
+from RattleIeee.Float use binary64
+from Rattle.simonw_tools_base.crate.needs use
+    c2r_pack_conj_batch_base-pack-preserved-goal, r2c_unpack_batch_base-unpack-preserved-goal,
+    stockham_radix4_stage_base-in_bounds-dst_r-3-goal,
+    stockham_radix4_stage_base-inner-preserved-goal,
+    check_r2c_h4-assert_eq!abort-else-bzr-eq-allowed-goal
+from native.List use elements, get_elem?-eq-get_or, lengths
+from native.Nat use mul-le-mul_right
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic =
+    ( auto, with_elements, canon, elements, lengths, get_elem?-eq-get_or )
+
+pub mul4_step_bound : (p q m : ℕ) → p < q → p * (4 * m) + 4 * m ≤ q * (4 * m)
+mul4_step_bound p q m hp =
+    let h : suc p * (4 * m) ≤ q * (4 * m) = mul-le-mul_right (4 * m) omega in
+    omega only (h)
+
+pub r2c_unpack_batch_base-unpack-preserved {𝓁} : r2c_unpack_batch_base-unpack-preserved-goal {𝓁}
+r2c_unpack_batch_base-unpack-preserved known =
+    let hk : known.unpack.k < known.mk.result = omega only (known.unpack-test.is, known.lim.is, known.mk.is) in
+    ( omega
+    , omega
+    , grind only (lengths, known.unpack.invariant.2)
+    , grind only (lengths, known.unpack.invariant.3)
+    , grind (elements, lengths, known.unpack.invariant.2, known.unpack.invariant.4, known.mk.is, hk)
+    , grind (elements, lengths, known.unpack.invariant.3, known.unpack.invariant.5, known.mk.is, hk)
+    , grind (elements, lengths, known.unpack.invariant.2, known.unpack.invariant.6, known.mk.is, hk)
+    , grind (elements, lengths, known.unpack.invariant.3, known.unpack.invariant.7, known.mk.is, hk)
+    , λ idx h1 hlt.
+        let cases : (idx < known.unpack.k) ⊎ (idx ≡ known.unpack.k) = omega only (hlt, known.k.is) in
+        elim cases [
+          | inl lt_k ↦
+              let prev = known.unpack.invariant.8 idx h1 lt_k in
+              grind (elements, lengths, known.unpack.invariant.2, known.unpack.invariant.3, known.mk.is, hk, lt_k, prev)
+          | inr eq_k ↦
+              grind (elements, lengths, get_elem?-eq-get_or, known.unpack.invariant.2, known.unpack.invariant.3,
+                     known.mk.is, hk, eq_k,
+                     known.element-zr-2.is, known.element-zi-2.is,
+                     known.element-zr-3.is, known.element-zi-3.is,
+                     known.element-twr.is, known.element-twi.is,
+                     known.r2c_unpack_nofma64-xkr.ensures.value)
+        ] )
+
+pub c2r_pack_conj_batch_base-pack-preserved {𝓁} : c2r_pack_conj_batch_base-pack-preserved-goal {𝓁}
+c2r_pack_conj_batch_base-pack-preserved known =
+    let hk : known.pack.k < known.mk.result = omega only (known.pack-test.is, known.lim.is, known.mk.is) in
+    ( omega
+    , omega
+    , grind only (lengths, known.pack.invariant.2)
+    , grind only (lengths, known.pack.invariant.3)
+    , grind (elements, lengths, known.pack.invariant.2, known.pack.invariant.3, known.pack.invariant.4, known.mk.is, hk)
+    , λ idx h1 hlt.
+        let cases : (idx < known.pack.k) ⊎ (idx ≡ known.pack.k) = omega only (hlt, known.k.is) in
+        elim cases [
+          | inl lt_k ↦
+              let prev = known.pack.invariant.5 idx h1 lt_k in
+              grind (elements, lengths, known.pack.invariant.2, known.pack.invariant.3, known.mk.is, hk, lt_k, prev)
+          | inr eq_k ↦
+              grind (elements, lengths, get_elem?-eq-get_or, known.pack.invariant.2, known.pack.invariant.3,
+                     known.mk.is, hk, eq_k,
+                     known.element-in_r-3.is, known.element-in_i.is,
+                     known.element-in_r-4.is, known.element-in_i-2.is,
+                     known.element-twr.is, known.element-twi.is,
+                     known.c2r_pack_conj_nofma64-zkr.ensures.value)
+        ] )
+
+pub stockham_radix4_stage_base-in_bounds-dst_r-3 {𝓁} : stockham_radix4_stage_base-in_bounds-dst_r-3-goal {𝓁}
+stockham_radix4_stage_base-in_bounds-dst_r-3 known =
+    let hb = mul4_step_bound known.outer.p known.args.q known.args.m known.outer-test.is in
+    grind (lengths, hb, known.inner.invariant.1, known.out_p.is, known.m4.is, known.o0.is, known.inner-test.is)
+
+pub stockham_radix4_stage_base-inner-preserved {𝓁} : stockham_radix4_stage_base-inner-preserved-goal {𝓁}
+stockham_radix4_stage_base-inner-preserved known =
+    let hb = mul4_step_bound known.outer.p known.args.q known.args.m known.outer-test.is in
+    ( omega
+    , grind only (lengths, known.inner.invariant.1)
+    , grind only (lengths, known.inner.invariant.2)
+    , λ pp jj hpp hjj.
+        let hsep = mul4_step_bound pp known.outer.p known.args.m hpp in
+        let prev = known.inner.invariant.3 pp jj hpp hjj in
+        grind (elements, lengths, known.inner.invariant.1, known.inner.invariant.2,
+               hsep, hb, known.out_p.is, known.m4.is, known.o0.is, known.inner-test.is, hjj, prev)
+    , λ jj hjj.
+        let cases : (jj < known.inner.j) ⊎ (jj ≡ known.inner.j) = omega only (hjj, known.j.is) in
+        elim cases [
+          | inl lt_j ↦
+              let prev = known.inner.invariant.4 jj lt_j in
+              grind (elements, lengths, known.inner.invariant.1, known.inner.invariant.2,
+                     hb, known.out_p.is, known.m4.is, known.o0.is, known.inner-test.is, lt_j, prev)
+          | inr eq_j ↦
+              grind (elements, lengths, get_elem?-eq-get_or, known.inner.invariant.1, known.inner.invariant.2,
+                     hb, known.out_p.is, known.in_p.is,
+                     known.stride.is, known.m4.is, known.o0.is, known.i0.is, known.i1.is,
+                     known.i2.is, known.i3.is, known.inner-test.is, eq_j,
+                     known.element-src_r.is, known.element-src_i.is,
+                     known.element-src_r-2.is, known.element-src_i-2.is,
+                     known.element-src_r-3.is, known.element-src_i-3.is,
+                     known.element-src_r-4.is, known.element-src_i-4.is,
+                     known.element-tw1r.is, known.element-tw1i.is,
+                     known.element-tw2r.is, known.element-tw2i.is,
+                     known.element-tw3r.is, known.element-tw3i.is,
+                     known.stockham_radix4_step_base-y0r.ensures.value)
+        ] )
+
+pub check_r2c_h4-assert_eq!abort-else-bzr-eq-allowed {𝓁} :
+    check_r2c_h4-assert_eq!abort-else-bzr-eq-allowed-goal {𝓁}
+check_r2c_h4-assert_eq!abort-else-bzr-eq-allowed known _ =
+    let xr = known.borrow-r2c_unpack_batch_base.new in
+    let hx0 : clane_f64 xr 0 ≡ of_bits binary64 4616189618054758400 =
+        known.r2c_unpack_batch_base.ensures.dc_nyq.0 in
+    let hx4 : clane_f64 xr 4 ≡ of_bits binary64 4611686018427387904 =
+        known.r2c_unpack_batch_base.ensures.dc_nyq.2 in
+    let hsum : add binary64 (lane_f64 xr 0) (lane_f64 xr 4) ≡ of_bits binary64 4618441417868443648 =
+        sym (add-canon-l binary64 (lane_f64 xr 0) (lane_f64 xr 4))
+        ∙ sym (add-canon-r binary64 (clane_f64 xr 0) (lane_f64 xr 4))
+        ∙ ap (λ u. add binary64 u (clane_f64 xr 4)) hx0
+        ∙ ap (λ v. add binary64 (of_bits binary64 4616189618054758400) v) hx4 in
+    let hbzr : clane_f64 known.borrow-c2r_pack_conj_batch_base.new 0 ≡ of_bits binary64 4613937818241073152 =
+        ap (λ p. p.0) known.c2r_pack_conj_batch_base.ensures.dc
+        ∙ ap (λ u. mul binary64 u half64) hsum in
+    grind only (get_elem?-eq-get_or, hbzr, known.element-bzr.is, known.assert_eq!if-bzr-eq.is)

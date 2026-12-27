@@ -1,0 +1,29 @@
+load("@rattle//bazel:rules.bzl", "rattle_exports", "rattle_join", "rattle_library")
+load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
+
+rattle_library(
+    name = "simonw_tools_bridge",
+    deps = [
+        "//base:simonw_tools_base",
+        "//opt:simonw_tools_opt",
+        "@rattle//library/std",
+    ],
+)
+
+rattle_exports(name = "exports", crate = ":simonw_tools_bridge")
+
+cc_binary(
+    name = "image",
+    linkshared = True,
+    linkopts = ["-fuse-ld=bfd"],
+    tags = ["manual"],
+    deps = [":exports"],
+)
+
+rattle_join(
+    name = "libsimonw_tools_rattle.so",
+    crate = ":simonw_tools_bridge",
+    image = ":image",
+    o3 = True,
+    whole_program = True,
+)

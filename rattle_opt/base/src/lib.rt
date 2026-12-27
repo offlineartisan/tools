@@ -1,0 +1,560 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! Proved scalar reference kernels (`simonw_tools_base`) for `simonw/tools`
+//! (`lib/speech-cleanup/re-use-webgpu.js` STFT / iSTFT real-to-complex and
+//! Stockham mixed-radix FFT primitives).
+//!
+//! All functions are `#![total]`, `proved = True`, 0 axioms, 0 `unsafe`,
+//! and follow exact IEEE-754 non-FMA binary64 arithmetic (`dsp_core` primitives)
+//! so outputs match ECMAScript/JavaScript binary64 at `0 ULP`.
+
+use dsp_core::{add64, cmul64, conj_cmul64, dft2_64, mul64, neg64, sub64};
+
+ghost { from RattleIeee.Float use canonicalize, neg };
+
+pub const HALF_F64: f64 = 0.5_f64;
+
+/// Non-FMA binary64 R2C Hermitian unpack for conjugate pair `(k, H - k)`.
+#[inline(always)]
+pub fn r2c_unpack_nofma64(
+    half: f64,
+    zr: f64,
+    zi: f64,
+    cr: f64,
+    ci: f64,
+    wr: f64,
+    wi: f64,
+) -> ((f64, f64), (f64, f64))
+    ensures {
+        ((canonicalize result.0.0, canonicalize result.0.1),
+         (canonicalize result.1.0, canonicalize result.1.1))
+        ≡ specs.r2c_unpack_nofma64 half zr zi cr ci wr wi
+    }
+{
+    let er = mul64(add64(zr, cr), half);
+    let ei = mul64(sub64(zi, ci), half);
+    let or_ = mul64(add64(zi, ci), half);
+    let oi = mul64(sub64(cr, zr), half);
+    let t = cmul64(wr, wi, or_, oi);
+    ((add64(er, t.0), add64(ei, t.1)), (sub64(er, t.0), sub64(t.1, ei)))
+}
+
+/// Non-FMA binary64 inverse Hermitian conjugate-pack for pair `(k, H - k)`.
+/// Returns `(conj(Z[k]), conj(Z[H - k]))` so the inverse real FFT reuses the
+/// forward complex FFT directly.
+#[inline(always)]
+pub fn c2r_pack_conj_nofma64(
+    half: f64,
+    xr: f64,
+    xi: f64,
+    yr: f64,
+    yi: f64,
+    wr: f64,
+    wi: f64,
+) -> ((f64, f64), (f64, f64))
+    ensures {
+        ((canonicalize result.0.0, canonicalize result.0.1),
+         (canonicalize result.1.0, canonicalize result.1.1))
+        ≡ specs.c2r_pack_conj_nofma64 half xr xi yr yi wr wi
+    }
+{
+    let er = mul64(add64(xr, yr), half);
+    let ei = mul64(sub64(xi, yi), half);
+    let dr = mul64(sub64(xr, yr), half);
+    let di = mul64(add64(xi, yi), half);
+    let o = conj_cmul64(dr, di, wr, wi);
+    (
+        (sub64(er, o.1), neg64(add64(ei, o.0))),
+        (add64(er, o.1), sub64(ei, o.0)),
+    )
+}
+
+/// Scalar reference R2C unpack batch over `k = 0..h` (handles both even and odd `h`).
+#[inline(never)]
+pub fn r2c_unpack_batch_base(
+    zr: &[f64],
+    zi: &[f64],
+    twr: &[f64],
+    twi: &[f64],
+    out_r: &mut [f64],
+    out_i: &mut [f64],
+    h: usize,
+)
+    requires {
+        (1 ≤ h)
+        × (length zr.now ≡ h) × (length zi.now ≡ h)
+        × (length twr.now ≡ h) × (length twi.now ≡ h)
+        × (length out_r.old ≡ h + 1) × (length out_i.old ≡ h + 1)
+    }
+    ensures len { (length out_r.new ≡ h + 1) × (length out_i.new ≡ h + 1) }
+    ensures dc_nyq {
+        (specs.clane_f64 out_r.new 0 ≡ specs.r2c_dc64 (specs.lane_f64 zr.now 0) (specs.lane_f64 zi.now 0))
+        × (specs.clane_f64 out_i.new 0 ≡ specs.zero64)
+        × (specs.clane_f64 out_r.new h ≡ specs.r2c_nyq64 (specs.lane_f64 zr.now 0) (specs.lane_f64 zi.now 0))
+        × (specs.clane_f64 out_i.new h ≡ specs.zero64)
+    }
+    ensures pairs {
+        (k : ℕ) → 1 ≤ k → k < (h + 1) / 2 →
+            ((specs.clane_f64 out_r.new k, specs.clane_f64 out_i.new k),
+             (specs.clane_f64 out_r.new (h - k), specs.clane_f64 out_i.new (h - k)))
+            ≡ specs.r2c_unpack_nofma64
+                specs.half64
+                (specs.lane_f64 zr.now k) (specs.lane_f64 zi.now k)
+                (specs.lane_f64 zr.now (h - k)) (specs.lane_f64 zi.now (h - k))
+                (specs.lane_f64 twr.now k) (specs.lane_f64 twi.now k)
+    }
+    ensures mid {
+        h % 2 ≡ 0 →
+            (specs.clane_f64 out_r.new (h / 2) ≡ specs.clane_f64 zr.now (h / 2))
+            × (specs.clane_f64 out_i.new (h / 2) ≡ canonicalize (neg (specs.lane_f64 zi.now (h / 2))))
+    }
+{
+    out_r[0] = add64(zr[0], zi[0]);
+    out_i[0] = 0.0_f64;
+    out_r[h] = sub64(zr[0], zi[0]);
+    out_i[h] = 0.0_f64;
+
+    let lim = (h + 1) / 2;
+    let mut k: usize = 1;
+    'unpack: while k < lim {
+        let mk = h - k;
+        let ((xkr, xki), (xmkr, xmki)) =
+            r2c_unpack_nofma64(HALF_F64, zr[k], zi[k], zr[mk], zi[mk], twr[k], twi[k]);
+        out_r[k] = xkr;
+        out_i[k] = xki;
+        out_r[mk] = xmkr;
+        out_i[mk] = xmki;
+        k += 1;
+    }
+
+    if h % 2 == 0 {
+        let mid = h / 2;
+        out_r[mid] = zr[mid];
+        out_i[mid] = neg64(zi[mid]);
+    }
+}
+
+/// Scalar reference C2R inverse conjugate-pack batch over `k = 0..h-1`.
+#[inline(never)]
+pub fn c2r_pack_conj_batch_base(
+    in_r: &[f64],
+    in_i: &[f64],
+    twr: &[f64],
+    twi: &[f64],
+    zr: &mut [f64],
+    zi: &mut [f64],
+    h: usize,
+)
+    requires {
+        (1 ≤ h)
+        × (length in_r.now ≡ h + 1) × (length in_i.now ≡ h + 1)
+        × (length twr.now ≡ h) × (length twi.now ≡ h)
+        × (length zr.old ≡ h) × (length zi.old ≡ h)
+    }
+    ensures len { (length zr.new ≡ h) × (length zi.new ≡ h) }
+    ensures dc {
+        (specs.clane_f64 zr.new 0, specs.clane_f64 zi.new 0)
+        ≡ specs.c2r_dc_conj64 specs.half64 (specs.lane_f64 in_r.now 0) (specs.lane_f64 in_r.now h)
+    }
+    ensures pairs {
+        (k : ℕ) → 1 ≤ k → k < (h + 1) / 2 →
+            ((specs.clane_f64 zr.new k, specs.clane_f64 zi.new k),
+             (specs.clane_f64 zr.new (h - k), specs.clane_f64 zi.new (h - k)))
+            ≡ specs.c2r_pack_conj_nofma64
+                specs.half64
+                (specs.lane_f64 in_r.now k) (specs.lane_f64 in_i.now k)
+                (specs.lane_f64 in_r.now (h - k)) (specs.lane_f64 in_i.now (h - k))
+                (specs.lane_f64 twr.now k) (specs.lane_f64 twi.now k)
+    }
+    ensures mid {
+        h % 2 ≡ 0 →
+            (specs.clane_f64 zr.new (h / 2) ≡ specs.clane_f64 in_r.now (h / 2))
+            × (specs.clane_f64 zi.new (h / 2) ≡ specs.clane_f64 in_i.now (h / 2))
+    }
+{
+    zr[0] = mul64(add64(in_r[0], in_r[h]), HALF_F64);
+    zi[0] = mul64(sub64(in_r[h], in_r[0]), HALF_F64);
+
+    let lim = (h + 1) / 2;
+    let mut k: usize = 1;
+    'pack: while k < lim {
+        let mk = h - k;
+        let ((zkr, zki), (zmkr, zmki)) =
+            c2r_pack_conj_nofma64(HALF_F64, in_r[k], in_i[k], in_r[mk], in_i[mk], twr[k], twi[k]);
+        zr[k] = zkr;
+        zi[k] = zki;
+        zr[mk] = zmkr;
+        zi[mk] = zmki;
+        k += 1;
+    }
+
+    if h % 2 == 0 {
+        let mid = h / 2;
+        zr[mid] = in_r[mid];
+        zi[mid] = in_i[mid];
+    }
+}
+
+/// Stockham radix-2 twiddled DIT step (non-FMA binary64).
+#[inline(always)]
+pub fn stockham_radix2_step_base(
+    a0r: f64,
+    a0i: f64,
+    a1r: f64,
+    a1i: f64,
+    wr: f64,
+    wi: f64,
+) -> ((f64, f64), (f64, f64))
+    ensures {
+        ((canonicalize result.0.0, canonicalize result.0.1),
+         (canonicalize result.1.0, canonicalize result.1.1))
+        ≡ specs.stockham_r2_nofma64 a0r a0i a1r a1i wr wi
+    }
+{
+    let t1 = cmul64(a1r, a1i, wr, wi);
+    dft2_64(a0r, a0i, t1.0, t1.1)
+}
+
+/// 4-point forward DFT butterfly (unit-twiddle `m = 1` Stockham radix-4 step).
+#[inline(always)]
+pub fn dft4_nofma64_base(
+    r0: f64,
+    i0: f64,
+    r1: f64,
+    i1: f64,
+    r2: f64,
+    i2: f64,
+    r3: f64,
+    i3: f64,
+) -> ((f64, f64), (f64, f64), (f64, f64), (f64, f64))
+    ensures {
+        ((canonicalize result.0.0, canonicalize result.0.1),
+         (canonicalize result.1.0, canonicalize result.1.1),
+         (canonicalize result.2.0, canonicalize result.2.1),
+         (canonicalize result.3.0, canonicalize result.3.1))
+        ≡ specs.dft4_nofma64 r0 i0 r1 i1 r2 i2 r3 i3
+    }
+{
+    let a0r = add64(r0, r2);
+    let a0i = add64(i0, i2);
+    let a1r = sub64(r0, r2);
+    let a1i = sub64(i0, i2);
+    let b0r = add64(r1, r3);
+    let b0i = add64(i1, i3);
+    let b1r = sub64(r1, r3);
+    let b1i = sub64(i1, i3);
+    (
+        (add64(a0r, b0r), add64(a0i, b0i)),
+        (add64(a1r, b1i), sub64(a1i, b1r)),
+        (sub64(a0r, b0r), sub64(a0i, b0i)),
+        (sub64(a1r, b1i), add64(a1i, b1r)),
+    )
+}
+
+/// Stockham radix-4 twiddled DIT step (non-FMA binary64).
+#[inline(always)]
+pub fn stockham_radix4_step_base(
+    a0r: f64,
+    a0i: f64,
+    a1r: f64,
+    a1i: f64,
+    a2r: f64,
+    a2i: f64,
+    a3r: f64,
+    a3i: f64,
+    w1r: f64,
+    w1i: f64,
+    w2r: f64,
+    w2i: f64,
+    w3r: f64,
+    w3i: f64,
+) -> ((f64, f64), (f64, f64), (f64, f64), (f64, f64))
+    ensures {
+        ((canonicalize result.0.0, canonicalize result.0.1),
+         (canonicalize result.1.0, canonicalize result.1.1),
+         (canonicalize result.2.0, canonicalize result.2.1),
+         (canonicalize result.3.0, canonicalize result.3.1))
+        ≡ specs.stockham_r4_nofma64 a0r a0i a1r a1i a2r a2i a3r a3i w1r w1i w2r w2i w3r w3i
+    }
+{
+    let t1 = cmul64(a1r, a1i, w1r, w1i);
+    let t2 = cmul64(a2r, a2i, w2r, w2i);
+    let t3 = cmul64(a3r, a3i, w3r, w3i);
+    dft4_nofma64_base(a0r, a0i, t1.0, t1.1, t2.0, t2.1, t3.0, t3.1)
+}
+
+/// 3-point forward DFT butterfly (unit-twiddle `m = 1` Stockham radix-3 step).
+#[inline(always)]
+pub fn dft3_nofma64_base(
+    r0: f64,
+    i0: f64,
+    r1: f64,
+    i1: f64,
+    r2: f64,
+    i2: f64,
+    c3: f64,
+    s3: f64,
+) -> ((f64, f64), (f64, f64), (f64, f64))
+    ensures {
+        ((canonicalize result.0.0, canonicalize result.0.1),
+         (canonicalize result.1.0, canonicalize result.1.1),
+         (canonicalize result.2.0, canonicalize result.2.1))
+        ≡ specs.dft3_nofma64 r0 i0 r1 i1 r2 i2 c3 s3
+    }
+{
+    let s1r = add64(r1, r2);
+    let s1i = add64(i1, i2);
+    let d1r = sub64(r1, r2);
+    let d1i = sub64(i1, i2);
+    let mr = add64(r0, mul64(c3, s1r));
+    let mi = add64(i0, mul64(c3, s1i));
+    let nr = mul64(s3, d1r);
+    let ni = mul64(s3, d1i);
+    (
+        (add64(r0, s1r), add64(i0, s1i)),
+        (add64(mr, ni), sub64(mi, nr)),
+        (sub64(mr, ni), add64(mi, nr)),
+    )
+}
+
+/// Stockham radix-3 twiddled DIT step (non-FMA binary64).
+#[inline(always)]
+pub fn stockham_radix3_step_base(
+    a0r: f64,
+    a0i: f64,
+    a1r: f64,
+    a1i: f64,
+    a2r: f64,
+    a2i: f64,
+    w1r: f64,
+    w1i: f64,
+    w2r: f64,
+    w2i: f64,
+    c3: f64,
+    s3: f64,
+) -> ((f64, f64), (f64, f64), (f64, f64))
+    ensures {
+        ((canonicalize result.0.0, canonicalize result.0.1),
+         (canonicalize result.1.0, canonicalize result.1.1),
+         (canonicalize result.2.0, canonicalize result.2.1))
+        ≡ specs.stockham_r3_nofma64 a0r a0i a1r a1i a2r a2i w1r w1i w2r w2i c3 s3
+    }
+{
+    let t1 = cmul64(a1r, a1i, w1r, w1i);
+    let t2 = cmul64(a2r, a2i, w2r, w2i);
+    dft3_nofma64_base(a0r, a0i, t1.0, t1.1, t2.0, t2.1, c3, s3)
+}
+
+/// 5-point forward DFT butterfly (unit-twiddle `m = 1` Stockham radix-5 step).
+#[inline(always)]
+pub fn dft5_nofma64_base(
+    r0: f64,
+    i0: f64,
+    r1: f64,
+    i1: f64,
+    r2: f64,
+    i2: f64,
+    r3: f64,
+    i3: f64,
+    r4: f64,
+    i4: f64,
+    c51: f64,
+    c52: f64,
+    s51: f64,
+    s52: f64,
+) -> ((f64, f64), (f64, f64), (f64, f64), (f64, f64), (f64, f64))
+    ensures {
+        ((canonicalize result.0.0, canonicalize result.0.1),
+         (canonicalize result.1.0, canonicalize result.1.1),
+         (canonicalize result.2.0, canonicalize result.2.1),
+         (canonicalize result.3.0, canonicalize result.3.1),
+         (canonicalize result.4.0, canonicalize result.4.1))
+        ≡ specs.dft5_nofma64 r0 i0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52
+    }
+{
+    let s1r = add64(r1, r4);
+    let s1i = add64(i1, i4);
+    let d1r = sub64(r1, r4);
+    let d1i = sub64(i1, i4);
+    let s2r = add64(r2, r3);
+    let s2i = add64(i2, i3);
+    let d2r = sub64(r2, r3);
+    let d2i = sub64(i2, i3);
+    let m1r = add64(add64(r0, mul64(c51, s1r)), mul64(c52, s2r));
+    let m1i = add64(add64(i0, mul64(c51, s1i)), mul64(c52, s2i));
+    let n1r = add64(mul64(s51, d1r), mul64(s52, d2r));
+    let n1i = add64(mul64(s51, d1i), mul64(s52, d2i));
+    let m2r = add64(add64(r0, mul64(c52, s1r)), mul64(c51, s2r));
+    let m2i = add64(add64(i0, mul64(c52, s1i)), mul64(c51, s2i));
+    let n2r = sub64(mul64(s52, d1r), mul64(s51, d2r));
+    let n2i = sub64(mul64(s52, d1i), mul64(s51, d2i));
+    (
+        (add64(add64(r0, s1r), s2r), add64(add64(i0, s1i), s2i)),
+        (add64(m1r, n1i), sub64(m1i, n1r)),
+        (add64(m2r, n2i), sub64(m2i, n2r)),
+        (sub64(m2r, n2i), add64(m2i, n2r)),
+        (sub64(m1r, n1i), add64(m1i, n1r)),
+    )
+}
+
+/// Stockham radix-5 twiddled DIT step (non-FMA binary64).
+#[inline(always)]
+pub fn stockham_radix5_step_base(
+    a0r: f64,
+    a0i: f64,
+    a1r: f64,
+    a1i: f64,
+    a2r: f64,
+    a2i: f64,
+    a3r: f64,
+    a3i: f64,
+    a4r: f64,
+    a4i: f64,
+    w1r: f64,
+    w1i: f64,
+    w2r: f64,
+    w2i: f64,
+    w3r: f64,
+    w3i: f64,
+    w4r: f64,
+    w4i: f64,
+    c51: f64,
+    c52: f64,
+    s51: f64,
+    s52: f64,
+) -> ((f64, f64), (f64, f64), (f64, f64), (f64, f64), (f64, f64))
+    ensures {
+        ((canonicalize result.0.0, canonicalize result.0.1),
+         (canonicalize result.1.0, canonicalize result.1.1),
+         (canonicalize result.2.0, canonicalize result.2.1),
+         (canonicalize result.3.0, canonicalize result.3.1),
+         (canonicalize result.4.0, canonicalize result.4.1))
+        ≡ specs.stockham_r5_nofma64
+            a0r a0i a1r a1i a2r a2i a3r a3i a4r a4i
+            w1r w1i w2r w2i w3r w3i w4r w4i c51 c52 s51 s52
+    }
+{
+    let t1 = cmul64(a1r, a1i, w1r, w1i);
+    let t2 = cmul64(a2r, a2i, w2r, w2i);
+    let t3 = cmul64(a3r, a3i, w3r, w3i);
+    let t4 = cmul64(a4r, a4i, w4r, w4i);
+    dft5_nofma64_base(a0r, a0i, t1.0, t1.1, t2.0, t2.1, t3.0, t3.1, t4.0, t4.1, c51, c52, s51, s52)
+}
+
+/// Scalar reference Stockham radix-4 stage kernel (`n = q * (4 * m)`).
+#[inline(never)]
+pub fn stockham_radix4_stage_base(
+    src_r: &[f64],
+    src_i: &[f64],
+    dst_r: &mut [f64],
+    dst_i: &mut [f64],
+    tw1r: &[f64],
+    tw1i: &[f64],
+    tw2r: &[f64],
+    tw2i: &[f64],
+    tw3r: &[f64],
+    tw3i: &[f64],
+    q: usize,
+    m: usize,
+)
+    requires {
+        (1 ≤ q) × (1 ≤ m)
+        × (length src_r.now ≡ q * (4 * m)) × (length src_i.now ≡ q * (4 * m))
+        × (length dst_r.old ≡ q * (4 * m)) × (length dst_i.old ≡ q * (4 * m))
+        × (length tw1r.now ≡ m) × (length tw1i.now ≡ m)
+        × (length tw2r.now ≡ m) × (length tw2i.now ≡ m)
+        × (length tw3r.now ≡ m) × (length tw3i.now ≡ m)
+    }
+    ensures len { (length dst_r.new ≡ q * (4 * m)) × (length dst_i.new ≡ q * (4 * m)) }
+    ensures vals {
+        (p : ℕ) → (j : ℕ) → p < q → j < m →
+            ((specs.clane_f64 dst_r.new (p * (4 * m) + j),
+              specs.clane_f64 dst_i.new (p * (4 * m) + j)),
+             (specs.clane_f64 dst_r.new (p * (4 * m) + m + j),
+              specs.clane_f64 dst_i.new (p * (4 * m) + m + j)),
+             (specs.clane_f64 dst_r.new (p * (4 * m) + 2 * m + j),
+              specs.clane_f64 dst_i.new (p * (4 * m) + 2 * m + j)),
+             (specs.clane_f64 dst_r.new (p * (4 * m) + 3 * m + j),
+              specs.clane_f64 dst_i.new (p * (4 * m) + 3 * m + j)))
+            ≡ specs.stockham_r4_nofma64
+                (specs.lane_f64 src_r.now (p * m + j))
+                (specs.lane_f64 src_i.now (p * m + j))
+                (specs.lane_f64 src_r.now (p * m + j + q * m))
+                (specs.lane_f64 src_i.now (p * m + j + q * m))
+                (specs.lane_f64 src_r.now (p * m + j + 2 * (q * m)))
+                (specs.lane_f64 src_i.now (p * m + j + 2 * (q * m)))
+                (specs.lane_f64 src_r.now (p * m + j + 3 * (q * m)))
+                (specs.lane_f64 src_i.now (p * m + j + 3 * (q * m)))
+                (specs.lane_f64 tw1r.now j) (specs.lane_f64 tw1i.now j)
+                (specs.lane_f64 tw2r.now j) (specs.lane_f64 tw2i.now j)
+                (specs.lane_f64 tw3r.now j) (specs.lane_f64 tw3i.now j)
+    }
+{
+    let stride = q * m;
+    let m4 = 4 * m;
+    let mut p: usize = 0;
+    'outer: while p < q {
+        let in_p = p * m;
+        let out_p = p * m4;
+        let mut j: usize = 0;
+        'inner: while j < m {
+            let i0 = in_p + j;
+            let i1 = i0 + stride;
+            let i2 = i0 + 2 * stride;
+            let i3 = i0 + 3 * stride;
+            let ((y0r, y0i), (y1r, y1i), (y2r, y2i), (y3r, y3i)) = stockham_radix4_step_base(
+                src_r[i0], src_i[i0],
+                src_r[i1], src_i[i1],
+                src_r[i2], src_i[i2],
+                src_r[i3], src_i[i3],
+                tw1r[j], tw1i[j],
+                tw2r[j], tw2i[j],
+                tw3r[j], tw3i[j],
+            );
+            let o0 = out_p + j;
+            dst_r[o0] = y0r;
+            dst_i[o0] = y0i;
+            dst_r[o0 + m] = y1r;
+            dst_i[o0 + m] = y1i;
+            dst_r[o0 + 2 * m] = y2r;
+            dst_i[o0 + 2 * m] = y2i;
+            dst_r[o0 + 3 * m] = y3r;
+            dst_i[o0 + 3 * m] = y3i;
+            j += 1;
+        }
+        p += 1;
+    }
+}
+
+pub fn check_r2c_h4() {
+    let zr: [f64; 4] = [3.0, 1.0, -2.0, 0.5];
+    let zi: [f64; 4] = [1.0, -0.5, 0.25, 2.0];
+    let twr: [f64; 4] = [1.0, 0.7071067811865476, 0.0, -0.7071067811865476];
+    let twi: [f64; 4] = [0.0, -0.7071067811865476, -1.0, -0.7071067811865476];
+    let mut xr: [f64; 5] = [0.0; 5];
+    let mut xi: [f64; 5] = [0.0; 5];
+    r2c_unpack_batch_base(&zr, &zi, &twr, &twi, &mut xr, &mut xi, 4);
+    assert_eq!(xr[0], 4.0);
+    assert_eq!(xi[0], 0.0);
+    assert_eq!(xr[4], 2.0);
+    assert_eq!(xi[4], 0.0);
+    assert_eq!(xr[2], -2.0);
+    assert_eq!(xi[2], -0.25);
+    let mut bzr: [f64; 4] = [0.0; 4];
+    let mut bzi: [f64; 4] = [0.0; 4];
+    c2r_pack_conj_batch_base(&xr, &xi, &twr, &twi, &mut bzr, &mut bzi, 4);
+    assert_eq!(bzr[0], 3.0);
+    assert_eq!(bzi[0], -1.0);
+    assert_eq!(bzr[2], -2.0);
+    assert_eq!(bzi[2], -0.25);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn test_r2c_unpack_pack_base_h4() {
+        super::check_r2c_h4();
+    }
+}

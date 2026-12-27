@@ -1,0 +1,304 @@
+-- SPDX-License-Identifier: MIT
+-- Exact IEEE-754 non-FMA binary64 specifications (matching ECMAScript / JS binary64)
+-- and exact rational (ℚ) direct-DFT specifications for simonw/tools RE-USE STFT/FFT.
+-- Reuses `dsp_core` specs (`cmul64`, `conj_cmul64`, `dft2_64`, `dft4_q_*`, `r2c_*`) with zero duplication.
+
+from Rattle.dsp_core.specs.Complex use cmul64, cmul_q_im, cmul_q_re, conj_cmul64
+from Rattle.dsp_core.specs.Fft use dft2_64
+from Rattle.dsp_core.specs.R2cFft use
+    r2c_pack_zk_im_q, r2c_pack_zk_re_q, r2c_pack_zmk_im_q, r2c_pack_zmk_re_q
+from RattleIeee.Arithmetic use add, mul, sub
+from RattleIeee.Bits use of_bits
+from RattleIeee.Float use Float, binary64, canonicalize, neg
+from reals.Rational.Rat use ℚ, 𝟘, ◌*◌ as ◌*ℚ◌, ◌+◌ as ◌+ℚ◌, ◌-◌ as ◌-ℚ◌
+
+-- Exact IEEE-754 binary64 constant 0.5 (0x3fe0000000000000).
+abbrev pub half64 : Float
+half64 = of_bits binary64 4602678819172646912
+
+-- ============================================================================
+-- 1. Non-FMA binary64 R2C Hermitian Unpack & Inverse Conjugate-Pack
+-- ============================================================================
+
+abbrev pub r2c_dc64 : Float → Float → Float
+r2c_dc64 zr zi = add binary64 zr zi
+
+abbrev pub r2c_nyq64 : Float → Float → Float
+r2c_nyq64 zr zi = sub binary64 zr zi
+
+-- Non-FMA R2C Hermitian unpack (0 ULP match to JS):
+--   E = (Z_k + conj(Z_{H-k})) * 0.5
+--   O = -i * (Z_k - conj(Z_{H-k})) * 0.5
+--   T = W_k * O  (non-FMA cmul64)
+--   X_k     = (E_r + T_r, E_i + T_i)
+--   X_{H-k} = (E_r - T_r, T_i - E_i)
+abbrev pub r2c_unpack_nofma64 :
+    Float → Float → Float → Float → Float → Float → Float → ((Float × Float) × (Float × Float))
+r2c_unpack_nofma64 half zr zi cr ci wr wi =
+    let er = mul binary64 (add binary64 zr cr) half in
+    let ei = mul binary64 (sub binary64 zi ci) half in
+    let or_ = mul binary64 (add binary64 zi ci) half in
+    let oi = mul binary64 (sub binary64 cr zr) half in
+    let t = cmul64 wr wi or_ oi in
+    ( (add binary64 er t.0, add binary64 ei t.1)
+    , (sub binary64 er t.0, sub binary64 t.1 ei)
+    )
+
+-- Inverse DC/Nyquist conjugate pack: conj(Z_0) = ((X_0 + X_H)*0.5, (X_H - X_0)*0.5).
+abbrev pub c2r_dc_conj64 : Float → Float → Float → (Float × Float)
+c2r_dc_conj64 half x0 xh =
+    ( mul binary64 (add binary64 x0 xh) half
+    , mul binary64 (sub binary64 xh x0) half
+    )
+
+-- Non-FMA C2R Hermitian inverse conjugate-pack (0 ULP match to JS):
+--   E = (X_k + conj(X_{H-k})) * 0.5
+--   D = (X_k - conj(X_{H-k})) * 0.5
+--   O = D * conj(W_k)  (non-FMA conj_cmul64)
+--   conj(Z_k)     = (E_r - O_i, -(E_i + O_r))
+--   conj(Z_{H-k}) = (E_r + O_i, E_i - O_r)
+abbrev pub c2r_pack_conj_nofma64 :
+    Float → Float → Float → Float → Float → Float → Float → ((Float × Float) × (Float × Float))
+c2r_pack_conj_nofma64 half xr xi yr yi wr wi =
+    let er = mul binary64 (add binary64 xr yr) half in
+    let ei = mul binary64 (sub binary64 xi yi) half in
+    let dr = mul binary64 (sub binary64 xr yr) half in
+    let di = mul binary64 (add binary64 xi yi) half in
+    let o = conj_cmul64 dr di wr wi in
+    ( (sub binary64 er o.1, canonicalize (neg (add binary64 ei o.0)))
+    , (add binary64 er o.1, sub binary64 ei o.0)
+    )
+
+-- Exact ℚ inverse conjugate-pack (proved equal to conj of dsp_core r2c_pack_*_q).
+abbrev pub c2r_pack_conj_zk_re_q : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+c2r_pack_conj_zk_re_q half xr xi yr yi wr wi = r2c_pack_zk_re_q half xr xi yr yi wr wi
+
+abbrev pub c2r_pack_conj_zk_im_q : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+c2r_pack_conj_zk_im_q half xr xi yr yi wr wi = 𝟘 -ℚ r2c_pack_zk_im_q half xr xi yr yi wr wi
+
+abbrev pub c2r_pack_conj_zmk_re_q : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+c2r_pack_conj_zmk_re_q half xr xi yr yi wr wi = r2c_pack_zmk_re_q half xr xi yr yi wr wi
+
+abbrev pub c2r_pack_conj_zmk_im_q : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+c2r_pack_conj_zmk_im_q half xr xi yr yi wr wi = 𝟘 -ℚ r2c_pack_zmk_im_q half xr xi yr yi wr wi
+
+-- ============================================================================
+-- 2. Non-FMA binary64 Stockham Mixed-Radix Butterflies (Radices 2, 3, 4, 5)
+-- ============================================================================
+
+-- Radix-2 twiddled Stockham DIT butterfly (non-FMA).
+abbrev pub stockham_r2_nofma64 :
+    Float → Float → Float → Float → Float → Float → ((Float × Float) × (Float × Float))
+stockham_r2_nofma64 a0r a0i a1r a1i wr wi =
+    let t1 = cmul64 a1r a1i wr wi in
+    dft2_64 a0r a0i t1.0 t1.1
+
+-- 4-point forward DFT butterfly (binary64, non-FMA, used directly when m = 1).
+abbrev pub dft4_nofma64 :
+    Float → Float → Float → Float → Float → Float → Float → Float
+    → ((Float × Float) × (Float × Float) × (Float × Float) × (Float × Float))
+dft4_nofma64 r0 i0 r1 i1 r2 i2 r3 i3 =
+    let a0r = add binary64 r0 r2 in
+    let a0i = add binary64 i0 i2 in
+    let a1r = sub binary64 r0 r2 in
+    let a1i = sub binary64 i0 i2 in
+    let b0r = add binary64 r1 r3 in
+    let b0i = add binary64 i1 i3 in
+    let b1r = sub binary64 r1 r3 in
+    let b1i = sub binary64 i1 i3 in
+    ( (add binary64 a0r b0r, add binary64 a0i b0i)
+    , (add binary64 a1r b1i, sub binary64 a1i b1r)
+    , (sub binary64 a0r b0r, sub binary64 a0i b0i)
+    , (sub binary64 a1r b1i, add binary64 a1i b1r)
+    )
+
+-- Twiddled radix-4 Stockham DIT butterfly (non-FMA binary64).
+abbrev pub stockham_r4_nofma64 :
+    Float → Float → Float → Float → Float → Float → Float → Float
+    → Float → Float → Float → Float → Float → Float
+    → ((Float × Float) × (Float × Float) × (Float × Float) × (Float × Float))
+stockham_r4_nofma64 a0r a0i a1r a1i a2r a2i a3r a3i w1r w1i w2r w2i w3r w3i =
+    let t1 = cmul64 a1r a1i w1r w1i in
+    let t2 = cmul64 a2r a2i w2r w2i in
+    let t3 = cmul64 a3r a3i w3r w3i in
+    dft4_nofma64 a0r a0i t1.0 t1.1 t2.0 t2.1 t3.0 t3.1
+
+-- 3-point forward DFT butterfly (binary64, non-FMA).
+-- c3 = cos(2*pi/3) = -0.5, s3 = sin(2*pi/3) = sqrt(3)/2.
+abbrev pub dft3_nofma64 :
+    Float → Float → Float → Float → Float → Float → Float → Float
+    → ((Float × Float) × (Float × Float) × (Float × Float))
+dft3_nofma64 r0 i0 r1 i1 r2 i2 c3 s3 =
+    let s1r = add binary64 r1 r2 in
+    let s1i = add binary64 i1 i2 in
+    let d1r = sub binary64 r1 r2 in
+    let d1i = sub binary64 i1 i2 in
+    let mr = add binary64 r0 (mul binary64 c3 s1r) in
+    let mi = add binary64 i0 (mul binary64 c3 s1i) in
+    let nr = mul binary64 s3 d1r in
+    let ni = mul binary64 s3 d1i in
+    ( (add binary64 r0 s1r, add binary64 i0 s1i)
+    , (add binary64 mr ni, sub binary64 mi nr)
+    , (sub binary64 mr ni, add binary64 mi nr)
+    )
+
+-- Twiddled radix-3 Stockham DIT butterfly (non-FMA binary64).
+abbrev pub stockham_r3_nofma64 :
+    Float → Float → Float → Float → Float → Float
+    → Float → Float → Float → Float → Float → Float
+    → ((Float × Float) × (Float × Float) × (Float × Float))
+stockham_r3_nofma64 a0r a0i a1r a1i a2r a2i w1r w1i w2r w2i c3 s3 =
+    let t1 = cmul64 a1r a1i w1r w1i in
+    let t2 = cmul64 a2r a2i w2r w2i in
+    dft3_nofma64 a0r a0i t1.0 t1.1 t2.0 t2.1 c3 s3
+
+-- 5-point forward DFT butterfly (binary64, non-FMA).
+-- c51 = cos(2*pi/5), c52 = cos(4*pi/5), s51 = sin(2*pi/5), s52 = sin(4*pi/5).
+abbrev pub dft5_nofma64 :
+    Float → Float → Float → Float → Float → Float → Float → Float → Float → Float
+    → Float → Float → Float → Float
+    → ((Float × Float) × (Float × Float) × (Float × Float) × (Float × Float) × (Float × Float))
+dft5_nofma64 r0 i0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 =
+    let s1r = add binary64 r1 r4 in
+    let s1i = add binary64 i1 i4 in
+    let d1r = sub binary64 r1 r4 in
+    let d1i = sub binary64 i1 i4 in
+    let s2r = add binary64 r2 r3 in
+    let s2i = add binary64 i2 i3 in
+    let d2r = sub binary64 r2 r3 in
+    let d2i = sub binary64 i2 i3 in
+    let m1r = add binary64 (add binary64 r0 (mul binary64 c51 s1r)) (mul binary64 c52 s2r) in
+    let m1i = add binary64 (add binary64 i0 (mul binary64 c51 s1i)) (mul binary64 c52 s2i) in
+    let n1r = add binary64 (mul binary64 s51 d1r) (mul binary64 s52 d2r) in
+    let n1i = add binary64 (mul binary64 s51 d1i) (mul binary64 s52 d2i) in
+    let m2r = add binary64 (add binary64 r0 (mul binary64 c52 s1r)) (mul binary64 c51 s2r) in
+    let m2i = add binary64 (add binary64 i0 (mul binary64 c52 s1i)) (mul binary64 c51 s2i) in
+    let n2r = sub binary64 (mul binary64 s52 d1r) (mul binary64 s51 d2r) in
+    let n2i = sub binary64 (mul binary64 s52 d1i) (mul binary64 s51 d2i) in
+    ( (add binary64 (add binary64 r0 s1r) s2r, add binary64 (add binary64 i0 s1i) s2i)
+    , (add binary64 m1r n1i, sub binary64 m1i n1r)
+    , (add binary64 m2r n2i, sub binary64 m2i n2r)
+    , (sub binary64 m2r n2i, add binary64 m2i n2r)
+    , (sub binary64 m1r n1i, add binary64 m1i n1r)
+    )
+
+-- Twiddled radix-5 Stockham DIT butterfly (non-FMA binary64).
+abbrev pub stockham_r5_nofma64 :
+    Float → Float → Float → Float → Float → Float → Float → Float → Float → Float
+    → Float → Float → Float → Float → Float → Float → Float → Float
+    → Float → Float → Float → Float
+    → ((Float × Float) × (Float × Float) × (Float × Float) × (Float × Float) × (Float × Float))
+stockham_r5_nofma64 a0r a0i a1r a1i a2r a2i a3r a3i a4r a4i w1r w1i w2r w2i w3r w3i w4r w4i c51 c52 s51 s52 =
+    let t1 = cmul64 a1r a1i w1r w1i in
+    let t2 = cmul64 a2r a2i w2r w2i in
+    let t3 = cmul64 a3r a3i w3r w3i in
+    let t4 = cmul64 a4r a4i w4r w4i in
+    dft5_nofma64 a0r a0i t1.0 t1.1 t2.0 t2.1 t3.0 t3.1 t4.0 t4.1 c51 c52 s51 s52
+
+-- ============================================================================
+-- 3. Exact Rational (ℚ) Radix-3 and Radix-5 Direct-DFT vs Factored Butterflies
+-- ============================================================================
+
+-- Direct 3-point DFT with W_3^1 = (c3, -s3), W_3^2 = (c3, +s3).
+abbrev pub direct_dft3_q_y1r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+direct_dft3_q_y1r r0 r1 i1 r2 i2 c3 s3 =
+    r0 +ℚ cmul_q_re r1 i1 c3 (𝟘 -ℚ s3) +ℚ cmul_q_re r2 i2 c3 s3
+
+abbrev pub direct_dft3_q_y1i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+direct_dft3_q_y1i i0 r1 i1 r2 i2 c3 s3 =
+    i0 +ℚ cmul_q_im r1 i1 c3 (𝟘 -ℚ s3) +ℚ cmul_q_im r2 i2 c3 s3
+
+abbrev pub direct_dft3_q_y2r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+direct_dft3_q_y2r r0 r1 i1 r2 i2 c3 s3 =
+    r0 +ℚ cmul_q_re r1 i1 c3 s3 +ℚ cmul_q_re r2 i2 c3 (𝟘 -ℚ s3)
+
+abbrev pub direct_dft3_q_y2i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+direct_dft3_q_y2i i0 r1 i1 r2 i2 c3 s3 =
+    i0 +ℚ cmul_q_im r1 i1 c3 s3 +ℚ cmul_q_im r2 i2 c3 (𝟘 -ℚ s3)
+
+-- Factored 3-point butterfly over ℚ.
+abbrev pub dft3_q_y1r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+dft3_q_y1r r0 r1 i1 r2 i2 c3 s3 = (r0 +ℚ c3 *ℚ (r1 +ℚ r2)) +ℚ s3 *ℚ (i1 -ℚ i2)
+
+abbrev pub dft3_q_y1i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+dft3_q_y1i i0 r1 i1 r2 i2 c3 s3 = (i0 +ℚ c3 *ℚ (i1 +ℚ i2)) -ℚ s3 *ℚ (r1 -ℚ r2)
+
+abbrev pub dft3_q_y2r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+dft3_q_y2r r0 r1 i1 r2 i2 c3 s3 = (r0 +ℚ c3 *ℚ (r1 +ℚ r2)) -ℚ s3 *ℚ (i1 -ℚ i2)
+
+abbrev pub dft3_q_y2i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+dft3_q_y2i i0 r1 i1 r2 i2 c3 s3 = (i0 +ℚ c3 *ℚ (i1 +ℚ i2)) +ℚ s3 *ℚ (r1 -ℚ r2)
+
+-- Direct 5-point DFT with W_5^1=(c51,-s51), W_5^2=(c52,-s52), W_5^3=(c52,+s52), W_5^4=(c51,+s51).
+abbrev pub direct_dft5_q_y1r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+direct_dft5_q_y1r r0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 =
+    r0 +ℚ cmul_q_re r1 i1 c51 (𝟘 -ℚ s51) +ℚ cmul_q_re r2 i2 c52 (𝟘 -ℚ s52)
+       +ℚ cmul_q_re r3 i3 c52 s52 +ℚ cmul_q_re r4 i4 c51 s51
+
+abbrev pub direct_dft5_q_y1i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+direct_dft5_q_y1i i0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 =
+    i0 +ℚ cmul_q_im r1 i1 c51 (𝟘 -ℚ s51) +ℚ cmul_q_im r2 i2 c52 (𝟘 -ℚ s52)
+       +ℚ cmul_q_im r3 i3 c52 s52 +ℚ cmul_q_im r4 i4 c51 s51
+
+abbrev pub direct_dft5_q_y2r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+direct_dft5_q_y2r r0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 =
+    r0 +ℚ cmul_q_re r1 i1 c52 (𝟘 -ℚ s52) +ℚ cmul_q_re r2 i2 c51 s51
+       +ℚ cmul_q_re r3 i3 c51 (𝟘 -ℚ s51) +ℚ cmul_q_re r4 i4 c52 s52
+
+abbrev pub direct_dft5_q_y2i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+direct_dft5_q_y2i i0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 =
+    i0 +ℚ cmul_q_im r1 i1 c52 (𝟘 -ℚ s52) +ℚ cmul_q_im r2 i2 c51 s51
+       +ℚ cmul_q_im r3 i3 c51 (𝟘 -ℚ s51) +ℚ cmul_q_im r4 i4 c52 s52
+
+abbrev pub direct_dft5_q_y3r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+direct_dft5_q_y3r r0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 =
+    r0 +ℚ cmul_q_re r1 i1 c52 s52 +ℚ cmul_q_re r2 i2 c51 (𝟘 -ℚ s51)
+       +ℚ cmul_q_re r3 i3 c51 s51 +ℚ cmul_q_re r4 i4 c52 (𝟘 -ℚ s52)
+
+abbrev pub direct_dft5_q_y3i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+direct_dft5_q_y3i i0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 =
+    i0 +ℚ cmul_q_im r1 i1 c52 s52 +ℚ cmul_q_im r2 i2 c51 (𝟘 -ℚ s51)
+       +ℚ cmul_q_im r3 i3 c51 s51 +ℚ cmul_q_im r4 i4 c52 (𝟘 -ℚ s52)
+
+abbrev pub direct_dft5_q_y4r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+direct_dft5_q_y4r r0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 =
+    r0 +ℚ cmul_q_re r1 i1 c51 s51 +ℚ cmul_q_re r2 i2 c52 s52
+       +ℚ cmul_q_re r3 i3 c52 (𝟘 -ℚ s52) +ℚ cmul_q_re r4 i4 c51 (𝟘 -ℚ s51)
+
+abbrev pub direct_dft5_q_y4i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+direct_dft5_q_y4i i0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 =
+    i0 +ℚ cmul_q_im r1 i1 c51 s51 +ℚ cmul_q_im r2 i2 c52 s52
+       +ℚ cmul_q_im r3 i3 c52 (𝟘 -ℚ s52) +ℚ cmul_q_im r4 i4 c51 (𝟘 -ℚ s51)
+
+-- Factored 5-point butterfly over ℚ.
+abbrev pub dft5_q_y1r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+dft5_q_y1r r0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 =
+    ((r0 +ℚ c51 *ℚ (r1 +ℚ r4)) +ℚ c52 *ℚ (r2 +ℚ r3)) +ℚ (s51 *ℚ (i1 -ℚ i4) +ℚ s52 *ℚ (i2 -ℚ i3))
+
+abbrev pub dft5_q_y1i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+dft5_q_y1i i0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 =
+    ((i0 +ℚ c51 *ℚ (i1 +ℚ i4)) +ℚ c52 *ℚ (i2 +ℚ i3)) -ℚ (s51 *ℚ (r1 -ℚ r4) +ℚ s52 *ℚ (r2 -ℚ r3))
+
+abbrev pub dft5_q_y2r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+dft5_q_y2r r0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 =
+    ((r0 +ℚ c52 *ℚ (r1 +ℚ r4)) +ℚ c51 *ℚ (r2 +ℚ r3)) +ℚ (s52 *ℚ (i1 -ℚ i4) -ℚ s51 *ℚ (i2 -ℚ i3))
+
+abbrev pub dft5_q_y2i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+dft5_q_y2i i0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 =
+    ((i0 +ℚ c52 *ℚ (i1 +ℚ i4)) +ℚ c51 *ℚ (i2 +ℚ i3)) -ℚ (s52 *ℚ (r1 -ℚ r4) -ℚ s51 *ℚ (r2 -ℚ r3))
+
+abbrev pub dft5_q_y3r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+dft5_q_y3r r0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 =
+    ((r0 +ℚ c52 *ℚ (r1 +ℚ r4)) +ℚ c51 *ℚ (r2 +ℚ r3)) -ℚ (s52 *ℚ (i1 -ℚ i4) -ℚ s51 *ℚ (i2 -ℚ i3))
+
+abbrev pub dft5_q_y3i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+dft5_q_y3i i0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 =
+    ((i0 +ℚ c52 *ℚ (i1 +ℚ i4)) +ℚ c51 *ℚ (i2 +ℚ i3)) +ℚ (s52 *ℚ (r1 -ℚ r4) -ℚ s51 *ℚ (r2 -ℚ r3))
+
+abbrev pub dft5_q_y4r : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+dft5_q_y4r r0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 =
+    ((r0 +ℚ c51 *ℚ (r1 +ℚ r4)) +ℚ c52 *ℚ (r2 +ℚ r3)) -ℚ (s51 *ℚ (i1 -ℚ i4) +ℚ s52 *ℚ (i2 -ℚ i3))
+
+abbrev pub dft5_q_y4i : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+dft5_q_y4i i0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 =
+    ((i0 +ℚ c51 *ℚ (i1 +ℚ i4)) +ℚ c52 *ℚ (i2 +ℚ i3)) +ℚ (s51 *ℚ (r1 -ℚ r4) +ℚ s52 *ℚ (r2 -ℚ r3))

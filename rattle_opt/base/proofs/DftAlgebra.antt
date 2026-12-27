@@ -1,0 +1,119 @@
+-- SPDX-License-Identifier: MIT
+-- Zero-axiom exact ℚ theorems proving our factored radix-3, radix-4, and radix-5
+-- Stockham DFT butterflies equal their direct complex DFT sums.
+
+from Rattle.dsp_core.specs.Complex use cmul_q_im, cmul_q_re
+from Rattle.dsp_core.specs.Fft use
+    dft4_q_y0i, dft4_q_y0r, dft4_q_y1i, dft4_q_y1r, dft4_q_y2i, dft4_q_y2r, dft4_q_y3i, dft4_q_y3r
+from Rattle.simonw_tools_base.specs.StftFft use
+    dft3_q_y1i, dft3_q_y1r, dft3_q_y2i, dft3_q_y2r, dft5_q_y1i, dft5_q_y1r, dft5_q_y2i, dft5_q_y2r,
+    dft5_q_y3i, dft5_q_y3r, dft5_q_y4i, dft5_q_y4r, direct_dft3_q_y1i, direct_dft3_q_y1r,
+    direct_dft3_q_y2i, direct_dft3_q_y2r, direct_dft5_q_y1i, direct_dft5_q_y1r, direct_dft5_q_y2i,
+    direct_dft5_q_y2r, direct_dft5_q_y3i, direct_dft5_q_y3r, direct_dft5_q_y4i, direct_dft5_q_y4r
+from RattleFloats.Solve.Rat use alike, atom, ring
+from reals.Rational.Rat use ℚ, 𝟘, 𝟙, ◌+◌ as ◌+ℚ◌, ◌-◌ as ◌-ℚ◌
+from std.Path use ◌≡◌
+
+-- ============================================================================
+-- 1. Radix-4 factored butterfly equals direct 4-point DFT (W_4 = -i)
+-- ============================================================================
+
+pub dft4_eq_direct_y0r : (r0 r1 r2 r3 : ℚ) → dft4_q_y0r r0 r1 r2 r3 ≡ r0 +ℚ r1 +ℚ r2 +ℚ r3
+dft4_eq_direct_y0r r0 r1 r2 r3 = ring (reify atom) unfold alike in tt
+
+pub dft4_eq_direct_y0i : (i0 i1 i2 i3 : ℚ) → dft4_q_y0i i0 i1 i2 i3 ≡ i0 +ℚ i1 +ℚ i2 +ℚ i3
+dft4_eq_direct_y0i i0 i1 i2 i3 = ring (reify atom) unfold alike in tt
+
+pub dft4_eq_direct_y1r : (r0 r1 i1 r2 i2 r3 i3 : ℚ)
+    → dft4_q_y1r r0 r2 i1 i3
+      ≡ r0 +ℚ cmul_q_re r1 i1 𝟘 (𝟘 -ℚ 𝟙) +ℚ cmul_q_re r2 i2 (𝟘 -ℚ 𝟙) 𝟘 +ℚ cmul_q_re r3 i3 𝟘 𝟙
+dft4_eq_direct_y1r r0 r1 i1 r2 i2 r3 i3 = ring (reify atom) unfold alike in tt
+
+pub dft4_eq_direct_y1i : (i0 r1 i1 r2 i2 r3 i3 : ℚ)
+    → dft4_q_y1i i0 i2 r1 r3
+      ≡ i0 +ℚ cmul_q_im r1 i1 𝟘 (𝟘 -ℚ 𝟙) +ℚ cmul_q_im r2 i2 (𝟘 -ℚ 𝟙) 𝟘 +ℚ cmul_q_im r3 i3 𝟘 𝟙
+dft4_eq_direct_y1i i0 r1 i1 r2 i2 r3 i3 = ring (reify atom) unfold alike in tt
+
+pub dft4_eq_direct_y2r : (r0 r1 i1 r2 i2 r3 i3 : ℚ)
+    → dft4_q_y2r r0 r1 r2 r3
+      ≡ r0 +ℚ cmul_q_re r1 i1 (𝟘 -ℚ 𝟙) 𝟘 +ℚ cmul_q_re r2 i2 𝟙 𝟘 +ℚ cmul_q_re r3 i3 (𝟘 -ℚ 𝟙) 𝟘
+dft4_eq_direct_y2r r0 r1 i1 r2 i2 r3 i3 = ring (reify atom) unfold alike in tt
+
+pub dft4_eq_direct_y2i : (i0 r1 i1 r2 i2 r3 i3 : ℚ)
+    → dft4_q_y2i i0 i1 i2 i3
+      ≡ i0 +ℚ cmul_q_im r1 i1 (𝟘 -ℚ 𝟙) 𝟘 +ℚ cmul_q_im r2 i2 𝟙 𝟘 +ℚ cmul_q_im r3 i3 (𝟘 -ℚ 𝟙) 𝟘
+dft4_eq_direct_y2i i0 r1 i1 r2 i2 r3 i3 = ring (reify atom) unfold alike in tt
+
+pub dft4_eq_direct_y3r : (r0 r1 i1 r2 i2 r3 i3 : ℚ)
+    → dft4_q_y3r r0 r2 i1 i3
+      ≡ r0 +ℚ cmul_q_re r1 i1 𝟘 𝟙 +ℚ cmul_q_re r2 i2 (𝟘 -ℚ 𝟙) 𝟘 +ℚ cmul_q_re r3 i3 𝟘 (𝟘 -ℚ 𝟙)
+dft4_eq_direct_y3r r0 r1 i1 r2 i2 r3 i3 = ring (reify atom) unfold alike in tt
+
+pub dft4_eq_direct_y3i : (i0 r1 i1 r2 i2 r3 i3 : ℚ)
+    → dft4_q_y3i i0 i2 r1 r3
+      ≡ i0 +ℚ cmul_q_im r1 i1 𝟘 𝟙 +ℚ cmul_q_im r2 i2 (𝟘 -ℚ 𝟙) 𝟘 +ℚ cmul_q_im r3 i3 𝟘 (𝟘 -ℚ 𝟙)
+dft4_eq_direct_y3i i0 r1 i1 r2 i2 r3 i3 = ring (reify atom) unfold alike in tt
+
+-- ============================================================================
+-- 2. Radix-3 factored butterfly equals direct 3-point DFT
+-- ============================================================================
+
+pub dft3_eq_direct_y1r : (r0 r1 i1 r2 i2 c3 s3 : ℚ)
+    → dft3_q_y1r r0 r1 i1 r2 i2 c3 s3 ≡ direct_dft3_q_y1r r0 r1 i1 r2 i2 c3 s3
+dft3_eq_direct_y1r r0 r1 i1 r2 i2 c3 s3 = ring (reify atom) unfold alike in tt
+
+pub dft3_eq_direct_y1i : (i0 r1 i1 r2 i2 c3 s3 : ℚ)
+    → dft3_q_y1i i0 r1 i1 r2 i2 c3 s3 ≡ direct_dft3_q_y1i i0 r1 i1 r2 i2 c3 s3
+dft3_eq_direct_y1i i0 r1 i1 r2 i2 c3 s3 = ring (reify atom) unfold alike in tt
+
+pub dft3_eq_direct_y2r : (r0 r1 i1 r2 i2 c3 s3 : ℚ)
+    → dft3_q_y2r r0 r1 i1 r2 i2 c3 s3 ≡ direct_dft3_q_y2r r0 r1 i1 r2 i2 c3 s3
+dft3_eq_direct_y2r r0 r1 i1 r2 i2 c3 s3 = ring (reify atom) unfold alike in tt
+
+pub dft3_eq_direct_y2i : (i0 r1 i1 r2 i2 c3 s3 : ℚ)
+    → dft3_q_y2i i0 r1 i1 r2 i2 c3 s3 ≡ direct_dft3_q_y2i i0 r1 i1 r2 i2 c3 s3
+dft3_eq_direct_y2i i0 r1 i1 r2 i2 c3 s3 = ring (reify atom) unfold alike in tt
+
+-- ============================================================================
+-- 3. Radix-5 factored butterfly equals direct 5-point DFT
+-- ============================================================================
+
+pub dft5_eq_direct_y1r : (r0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 : ℚ)
+    → dft5_q_y1r r0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52
+      ≡ direct_dft5_q_y1r r0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52
+dft5_eq_direct_y1r r0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 = ring (reify atom) unfold alike in tt
+
+pub dft5_eq_direct_y1i : (i0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 : ℚ)
+    → dft5_q_y1i i0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52
+      ≡ direct_dft5_q_y1i i0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52
+dft5_eq_direct_y1i i0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 = ring (reify atom) unfold alike in tt
+
+pub dft5_eq_direct_y2r : (r0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 : ℚ)
+    → dft5_q_y2r r0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52
+      ≡ direct_dft5_q_y2r r0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52
+dft5_eq_direct_y2r r0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 = ring (reify atom) unfold alike in tt
+
+pub dft5_eq_direct_y2i : (i0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 : ℚ)
+    → dft5_q_y2i i0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52
+      ≡ direct_dft5_q_y2i i0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52
+dft5_eq_direct_y2i i0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 = ring (reify atom) unfold alike in tt
+
+pub dft5_eq_direct_y3r : (r0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 : ℚ)
+    → dft5_q_y3r r0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52
+      ≡ direct_dft5_q_y3r r0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52
+dft5_eq_direct_y3r r0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 = ring (reify atom) unfold alike in tt
+
+pub dft5_eq_direct_y3i : (i0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 : ℚ)
+    → dft5_q_y3i i0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52
+      ≡ direct_dft5_q_y3i i0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52
+dft5_eq_direct_y3i i0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 = ring (reify atom) unfold alike in tt
+
+pub dft5_eq_direct_y4r : (r0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 : ℚ)
+    → dft5_q_y4r r0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52
+      ≡ direct_dft5_q_y4r r0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52
+dft5_eq_direct_y4r r0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 = ring (reify atom) unfold alike in tt
+
+pub dft5_eq_direct_y4i : (i0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 : ℚ)
+    → dft5_q_y4i i0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52
+      ≡ direct_dft5_q_y4i i0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52
+dft5_eq_direct_y4i i0 r1 i1 r2 i2 r3 i3 r4 i4 c51 c52 s51 s52 = ring (reify atom) unfold alike in tt
