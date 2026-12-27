@@ -5,7 +5,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 RATTLE_OPT="$ROOT/rattle_opt"
-DUP_SCAN="${RATTLE_DUP_SCAN:-/home/offlineartisan/rattle/docs/dsp/tools/dup_scan.py}"
+DUP_SCAN="${RATTLE_DUP_SCAN:-$HOME/rattle/docs/dsp/tools/dup_scan.py}"
 
 echo "=== [1/9] Bazel Rattle proofs (base + opt, 0 axioms) ==="
 (cd "$RATTLE_OPT" && bazel test --nocache_test_results //base:simonw_tools_base_test //opt:simonw_tools_opt_test)
